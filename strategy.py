@@ -60,6 +60,11 @@ def soxl_s2_rsi_strategy(
 
 
     n = len(df)
+    # 최근 10봉 최고가 미리 계산 (ta.highest(high, 10))
+    rhigh_arr = np.full(n, np.nan, dtype=float)
+    for i in range(n):
+        window_start = max(0, i - 9)
+        rhigh_arr[i] = np.nanmax(h_arr[window_start : i + 1])
     sig_arr = np.full(n, -1, dtype=int)
     reason_arr = np.full(n, "", dtype=object)
     exec_price_arr = np.full(n, np.nan, dtype=float)
@@ -128,74 +133,50 @@ def soxl_s2_rsi_strategy(
             continue
 
 
-        # 저점 이탈 리셋: 진행 중 low < rsi_low_val 시 전체 초기화
-        if is_rsi_low and l < rsi_low_val:
+        # 1단계: 규단적 과매돀 감지 — 모든 진행 상태 반드시 리셋
+        if (rsi < rsi_low) and (c < ma1920) and (ma10 < ma50 < ma240 < ma960):
+            is_rsi_low = True
+            rsi_low_val = l
+            is_rsi_ma10 = False   # 기존 2단계 상태 리셋
+            S2_high_val = 0.0     # 고점 리셋
+            S2_low_count = 0
+
+
+        # 저점 이탈 시 1·2단계 상태 모두 리셋 (핵심 수정 ①)
+        if not np.isnan(rsi_low_val) and (l < rsi_low_val):
+            is_rsi_low = False
+            is_rsi_ma10 = False   # 누락 시 6건 추가 진입 발생
+            S2_high_val = 0.0
+            S2_low_count = 0
+
+
+        # 2단계: 1차 반등 확인
+        if is_rsi_low and (l > ma10):
+            is_rsi_ma10 = True
+            is_rsi_low = False
+
+
+        # 3단계: 반드시 (high < ma10) 안에서만 카운트 및 고점 갱신 (핵심 수정 ②)
+        if is_rsi_ma10 and (h < ma10):
+            S2_low_count += 1
+            if S2_high_val < rhigh_arr[i]:
+                S2_high_val = rhigh_arr[i]
+
+
+        # 4단계: 최종 진입
+        if i > 0 and is_rsi_ma10 and (S2_low_count > 5) and (c > ma10) and (c_arr[i - 1] < S2_high_val * 0.97) and (rsi > 30.0):
+            in_pos = True
+            avg_p = c
+            entry_idx = i
+            sig_arr[i] = 1
+            reason_arr[i] = "S2진입"
+            exec_price_arr[i] = c
+            # 진입 후 대기 상태 초기화
             is_rsi_low = False
             is_rsi_ma10 = False
             rsi_low_val = 0.0
             S2_low_count = 0
             S2_high_val = 0.0
-
-
-        # 1단계: 규단적 과매돀 감지
-        if not is_rsi_low and not is_rsi_ma10:
-            if (
-                not np.isnan(ma1920)
-                and not np.isnan(ma10)
-                and (rsi < rsi_low)
-                and (c < ma1920)
-                and (ma10 < ma50 < ma240 < ma960)
-            ):
-                is_rsi_low = True
-                rsi_low_val = l  # 저점 기록 (저가 기준)
-                S2_low_count = 0
-                S2_high_val = 0.0
-
-
-        # 2단계: 1차 반등 확인 (low > MA10, 저점 유지)
-        if is_rsi_low and not is_rsi_ma10:
-            if l > ma10 and l >= rsi_low_val * 0.999:
-                is_rsi_ma10 = True
-                is_rsi_low = False
-                S2_low_count = 0
-                S2_high_val = c
-
-
-        # 3단계: 2차 눈림목 카운트
-        if is_rsi_ma10 and not in_pos:
-            if h < ma10:
-                S2_low_count += 1
-
-
-            # 반등 고점 갱신: 최근 10봉 최고가 (ta.highest(high, 10))
-            window_start = max(0, i - 9)
-            recent_high = np.nanmax(h_arr[window_start : i + 1])
-            if not np.isnan(recent_high) and recent_high > S2_high_val:
-                S2_high_val = recent_high
-
-
-            # 4단계: 최종 매수 진입
-            prev_c = c_arr[i - 1] if i > 0 else c
-            if (
-                S2_low_count > pullback_bars
-                and prev_c < S2_high_val * (1.0 - pullback_pct)
-                and c > ma10
-                and rsi > rsi_break
-            ):
-                in_pos = True
-                avg_p = c
-                entry_idx = i
-                sig_arr[i] = 1
-                reason_arr[i] = "S2진입"
-                exec_price_arr[i] = c
-                # 진입 후 대기 상태 초기화
-                is_rsi_low = False
-                is_rsi_ma10 = False
-                rsi_low_val = 0.0
-                S2_low_count = 0
-                S2_high_val = 0.0
-            else:
-                sig_arr[i] = -1
         else:
             sig_arr[i] = -1
 
