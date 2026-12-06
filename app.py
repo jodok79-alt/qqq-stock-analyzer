@@ -9,6 +9,7 @@ from strategy import (
     soxl_s1_stable_strategy,
     soxl_s2_rsi_strategy,
     soxl_s3_trend_strategy,
+    soxl_s5_macd_reversal_strategy,
     run_backtest,
 )
 
@@ -63,6 +64,7 @@ with st.sidebar:
             "SOXL S1 안정형 (Ver0.7)",
             "SOXL S2 RSI 과매도 (최적화)",
             "SOXL S3 상승 전환 (최적화)",
+            "SOXL S5 MACD 급락 반등 (스윙)",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
@@ -98,6 +100,21 @@ with st.sidebar:
             s3_sl_pct = st.number_input("S3 무조건 손절 (%)", value=7.0, min_value=1.0, max_value=20.0, step=1.0) / 100
     else:
         s3_sl_pct = 0.07
+
+    # S5 파라미터
+    if strategy_choice == "SOXL S5 MACD 급락 반등 (스윙)":
+        with st.expander("🛠️ S5 MACD 급락 반등 파라미터", expanded=False):
+            s5_macd_thresh = st.number_input("MACD 급락 임계 (곱 / close <)", value=-0.02, min_value=-0.10, max_value=0.0, step=0.01, format="%.2f")
+            s5_stoch_d = st.number_input("Stoch D 과매도 기준 (≤)", value=35.0, min_value=10.0, max_value=50.0, step=5.0)
+            s5_pvlow_bars = st.number_input("피벗 로우 경과 봉수 (≤)", value=50, min_value=10, max_value=200, step=10)
+            s5_pvlow_drop = st.number_input("피벗 로우 대비 하락률 (%)", value=5.0, min_value=1.0, max_value=20.0, step=1.0) / 100
+            s5_tp = st.number_input("S5 목표가 익절 (%)", value=25.0, min_value=5.0, max_value=50.0, step=5.0) / 100
+            s5_sl = st.number_input("S5 손절 (%)", value=7.0, min_value=1.0, max_value=20.0, step=1.0) / 100
+            s5_protect = st.number_input("S5 수익반납 기준 (%)", value=10.0, min_value=3.0, max_value=20.0, step=1.0) / 100
+            s5_early = st.number_input("S5 단기손절 범위 (봉)", value=2, min_value=1, max_value=10, step=1)
+    else:
+        s5_macd_thresh, s5_stoch_d, s5_pvlow_bars, s5_pvlow_drop = -0.02, 35.0, 50, 0.05
+        s5_tp, s5_sl, s5_protect, s5_early = 0.25, 0.07, 0.10, 2
 
 
 @st.cache_data
@@ -263,6 +280,17 @@ with tab3:
         "SOXL S3 상승 전환 (최적화)": lambda d: soxl_s3_trend_strategy(
             d,
             sl_pct=s3_sl_pct,
+        ),
+        "SOXL S5 MACD 급락 반등 (스윙)": lambda d: soxl_s5_macd_reversal_strategy(
+            d,
+            macd_thresh=s5_macd_thresh,
+            stoch_d_max=s5_stoch_d,
+            pvlow_max_bars=s5_pvlow_bars,
+            pvlow_drop_pct=s5_pvlow_drop,
+            tp_pct=s5_tp,
+            sl_pct=s5_sl,
+            profit_protect_pct=s5_protect,
+            early_stop_bars=s5_early,
         ),
     }
 

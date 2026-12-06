@@ -121,6 +121,28 @@ def add_soxl_strategy_indicators(df: pd.DataFrame, copy: bool = True) -> pd.Data
     df["Is_Two_Bulls"] = (c > o) & (c.shift(1) > o.shift(1))
     df["CU_Low_MA240"] = (l < df["MA240"]) & (l.shift(1) >= df["MA240"].shift(1))
     df["CU_Close_MA50"] = (c < df["MA50"]) & (c.shift(1) >= df["MA50"].shift(1))
+
+    # S5: MACD 비율 및 전체 역배열
+    if "MACD" in df.columns:
+        df["MACD_Ratio"] = df["MACD"] / c
+    else:
+        ema_fast = c.ewm(span=12, adjust=False).mean()
+        ema_slow = c.ewm(span=26, adjust=False).mean()
+        df["MACD_Ratio"] = (ema_fast - ema_slow) / c
+    df["Is_Bearish_All"] = (
+        (df["MA50"] < df["MA240"])
+        & (df["MA240"] < df["MA480"])
+        & (df["MA480"] < df["MA960"])
+        & (df["MA960"] < df["MA1920"])
+    )
+    # 피벗 로우 인덱스 추적
+    pv_low_idx = []
+    last_idx = -1
+    for i in range(len(df)):
+        if not np.isnan(df["PvLow_Point"].iloc[i]):
+            last_idx = i
+        pv_low_idx.append(last_idx)
+    df["Last_PvLow_Idx"] = pv_low_idx
     return df
 
 

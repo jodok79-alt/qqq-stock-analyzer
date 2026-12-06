@@ -371,6 +371,150 @@ def soxl_s3_trend_strategy(
     return df
 
 
+def soxl_s5_macd_reversal_strategy(
+    df: pd.DataFrame,
+    macd_thresh: float = -0.02,
+    stoch_d_max: float = 35.0,
+    pvlow_max_bars: int = 50,
+    pvlow_drop_pct: float = 0.05,
+    tp_pct: float = 0.25,
+    sl_pct: float = 0.07,
+    profit_protect_pct: float = 0.10,
+    early_stop_bars: int = 2,
+) -> pd.DataFrame:
+    """
+    SOXL S5 MACD 급락 반등 스응 전략
+    - 전체 역배열 하락 추세에서 MACD 급락 후 반등 + 양봉 진입
+    - TP: +25% 지정가 / SL: -7% / 수익반납: +10%이상에서 MA50 하향 도람
+    """
+    df = df.copy()
+    required = ["MACD_Ratio", "Is_Bearish_All", "S1_D", "Last_PvLow", "Last_PvLow_Idx", "MA50"]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise KeyError(f"S5 전략 필요 컬럼 누락: {missing}")
+
+    n = len(df)
+    sig_arr = np.full(n, -1, dtype=np.int8)
+    reason_arr = np.full(n, "", dtype=object)
+    exec_price_arr = np.full(n, np.nan, dtype=np.float64)
+
+    macd_rat = df["MACD_Ratio"].values
+    bear_all = df["Is_Bearish_All"].values
+    s1_d = df["S1_D"].values
+    last_pvLow_val = df["Last_PvLow"].values
+    last_pvLow_idx = df["Last_PvLow_Idx"].values
+    ma50 = df["MA50"].values
+    c_v = df["close"].values
+    h_v = df["high"].values
+    l_v = df["low"].values
+    o_v = df["open"].values
+
+    in_pos = False
+    entry_price = 0.0
+    bars_in_trade = 0
+
+    # S5 상태 추적
+    is_s5_low = False
+    prev_macd_rat = 0.0
+    s5_low_val = 0.0
+
+    for i in range(n):
+        # --- 상태 추적 ---
+        if not in_pos and macd_rat[i] > 0:
+            is_s5_low = False
+            prev_macd_rat = 0.0
+            s5_low_val = 0.0
+
+        if macd_rat[i] < macd_thresh:
+            is_s5_low = True
+            if macd_rat[i] < prev_macd_rat:
+                prev_macd_rat = macd_rat[i]
+                s5_low_val = l_v[i]
+
+        # --- 청산 (포지션 보유 중) ---
+        if in_pos:
+            bars_in_trade += 1
+            avg_p = entry_price
+            tp_price = avg_p * (1 + tp_pct)
+            sl_price = avg_p * (1 - sl_pct)
+            protect_price = avg_p * (1 + profit_protect_pct)
+
+            # 1우선: 목표가 지정가 익절 (+25%) - 장중 즉시 체결
+            if h_v[i] >= tp_price:
+                sig_arr[i] = -1
+                reason_arr[i] = f"S5_{int(tp_pct*100)}%"
+                exec_price_arr[i] = tp_price
+                in_pos = False
+                bars_in_trade = 0
+                continue
+
+            # 2우선: 수익반납 (+10%이상 수익권에서 MA50 하향 도람)
+            if c_v[i] >= protect_price and c_v[i] < ma50[i] and c_v[i-1] >= ma50[i-1]:
+                sig_arr[i] = -1
+                reason_arr[i] = "S5수익반납"
+                exec_price_arr[i] = c_v[i]
+                in_pos = False
+                bars_in_trade = 0
+                continue
+
+            # 3우선: 단기손절 (2봉 미만, 고가 < 평단가)
+            if bars_in_trade < early_stop_bars and h_v[i] < avg_p:
+                sig_arr[i] = -1
+                reason_arr[i] = "S5단기손절"
+                exec_price_arr[i] = c_v[i]
+                in_pos = False
+                bars_in_trade = 0
+                continue
+
+            # 4우선: 손절 (-7%)
+            if c_v[i] < sl_price:
+                sig_arr[i] = -1
+                reason_arr[i] = f"S5손절({int(-sl_pct*100)}%)"
+                exec_price_arr[i] = c_v[i]
+                in_pos = False
+                bars_in_trade = 0
+                continue
+
+            # 포지션 유지
+            sig_arr[i] = 1
+            continue
+
+        # --- 진입 (무포지션) ---
+        # 필수 조건 미춤춤시 건넘
+        if not is_s5_low:
+            sig_arr[i] = -1
+            continue
+
+        pv_idx = last_pvLow_idx[i]
+        pv_val = last_pvLow_val[i]
+        bars_since_pv = i - pv_idx if pv_idx >= 0 else 999999
+
+        cond1 = is_s5_low
+        cond2 = c_v[i] < s5_low_val
+        cond3 = macd_rat[i] > prev_macd_rat
+        cond4 = bear_all[i]
+        cond5 = s1_d[i] <= stoch_d_max
+        cond6 = pv_idx >= 0 and bars_since_pv <= pvlow_max_bars
+        cond7 = pv_idx >= 0 and c_v[i] <= pv_val * (1 - pvlow_drop_pct)
+        cond8 = c_v[i] > o_v[i]  # 양봉
+
+        if cond1 and cond2 and cond3 and cond4 and cond5 and cond6 and cond7 and cond8:
+            entry_price = c_v[i]
+            in_pos = True
+            bars_in_trade = 0
+            sig_arr[i] = 1
+            reason_arr[i] = "S5진입"
+            exec_price_arr[i] = c_v[i]
+        else:
+            sig_arr[i] = -1
+
+    df["signal"] = sig_arr
+    df["position"] = df["signal"].diff().fillna(0)
+    df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
+    return df
+
+
 def _calc_years(df: pd.DataFrame) -> float:
     """ts_event 기준으로 실제 경과 연수를 정확히 계산합니다."""
     if "ts_event" in df.columns and len(df) > 1:
