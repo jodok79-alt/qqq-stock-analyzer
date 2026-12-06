@@ -9,6 +9,7 @@ from indicators import add_all_indicators
 from strategy import (
     soxl_s1_stable_strategy,
     soxl_s2_rsi_strategy,
+    soxl_s3_trend_strategy,
     run_backtest,
 )
 
@@ -83,6 +84,7 @@ with st.sidebar:
         [
             "SOXL 안정형 (Ver0.7 S1)",
             "SOXL RSI 과매도 (Ver0.7 S2)",
+            "SOXL 상승 전환 (Ver0.7 S3)",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
@@ -110,6 +112,13 @@ with st.sidebar:
             s2_sl_pct = st.number_input("S2 지정가 손절 (%)", value=5.0, min_value=1.0, max_value=10.0, step=0.5) / 100
     else:
         s2_rsi_low, s2_rsi_break, s2_pullback_bars, s2_pullback_pct, s2_tp_pct, s2_sl_pct = 11.0, 30.0, 5, 0.03, 0.03, 0.05
+
+    if strategy_choice == "SOXL 상승 전환 (Ver0.7 S3)":
+        with st.expander("🛠️ SOXL S3 파라미터 설정", expanded=True):
+            s3_tp_pct = st.number_input("S3 익절 (%)", value=3.0, min_value=1.0, max_value=10.0, step=0.5) / 100
+            s3_sl_pct = st.number_input("S3 손절 (%)", value=7.0, min_value=1.0, max_value=15.0, step=0.5) / 100
+    else:
+        s3_tp_pct, s3_sl_pct = 0.03, 0.07
 
 
 
@@ -299,7 +308,7 @@ with tab3:
             - **손절**: 평단가 대비 −20% 도달 시
             - **240익절**: high > MA240 이며 (수익 구간 한정 시) close > 평단가
             """)
-    else:
+    elif strategy_choice == "SOXL RSI 과매도 (Ver0.7 S2)":
         with st.expander("📖 S2 전략 설명 (RSI 과매도 4단계 바닥 확인)", expanded=False):
             st.markdown("""
             **진입 조건 (4단계 순차 통과)**
@@ -312,6 +321,23 @@ with tab3:
             1. **1봉 즉시 손절**: 진입 다음 봉 고가가 평단가를 넘지 못한 경우 봉 마감 체결
             2. **지정가 익절 (+3%)**: 장중 `high` ≥ 평단가 × 1.03 시 즉시 체결
             3. **지정가 손절 (−5%)**: 장중 `low` ≤ 평단가 × 0.95 시 즉시 체결
+            """)
+    else:
+        with st.expander("📖 S3 전략 설명 (상승 전환 추세 추종)", expanded=False):
+            st.markdown("""
+            **진입 조건 (5가지 동시 충졸)**
+            1. **장기 추세 필터**: MA1920 기울기(slope_1920) > 0 (장기 우상향)
+            2. **중단기 정배열 초입**: MA50 > MA240 > MA480 Ά MA480 하락 중 (상승 전환 초기)
+            3. **눈림목 가격 위치**: MA240 < close < MA50 (240선 지지 구간)
+            4. **모멀텀 반등 확인**: S3_K 상승 전환 + **2연속 양봉**
+            5. **중복 진입 방지**: 미보유 상태에서만 진입
+
+            **청산 조건 (우선순위)**
+            1. **수익 이탈**: 20봉 이상 보유 Ά close ≥ 평단가 × 1.03 Ά MA50 하락 Ά low < MA240
+            2. **무조건 손절**: close ≤ 평단가 × 0.93 (−7%)
+            3. **50선 하락 이탈**: 보유 중 50선 아래 피벗저점 2회 이상 + close < MA50 + close > MA1920
+            4. **흡보장 익절**: 0 < slope_1920 < 0.05 Ά close ≥ 평단가 × 1.03
+            5. **단기 익절**: 진입 후 10봉 이내 `high` ≥ 평단가 × 1.03 시 지정가 체결
             """)
 
 
@@ -326,7 +352,7 @@ with tab3:
             req_profit_240=s1_req_p240,
         )
         strategy_label = "SOXL 안정형"
-    else:
+    elif strategy_choice == "SOXL RSI 과매도 (Ver0.7 S2)":
         strat_df = soxl_s2_rsi_strategy(
             df,
             rsi_low=s2_rsi_low,
@@ -337,6 +363,13 @@ with tab3:
             sl_pct=s2_sl_pct,
         )
         strategy_label = "SOXL RSI 과매도"
+    else:
+        strat_df = soxl_s3_trend_strategy(
+            df,
+            tp_pct=s3_tp_pct,
+            sl_pct=s3_sl_pct,
+        )
+        strategy_label = "SOXL 상승 전환"
     result = run_backtest(strat_df, initial_capital, commission)
 
 

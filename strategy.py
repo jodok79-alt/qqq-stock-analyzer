@@ -190,6 +190,156 @@ def soxl_s2_rsi_strategy(
 
 
 
+def soxl_s3_trend_strategy(
+    df: pd.DataFrame,
+    tp_pct: float = 0.03,
+    sl_pct: float = 0.07,
+) -> pd.DataFrame:
+    """
+    SOXL Ver0.7 (S3 상승 전환) 추세 추종형 스윙 전략
+    - 진입: 장기 우상향(slope_1920>0) + 정배열 초입(ma50>ma240>ma480, ma480 하락) +
+            240선 지지 눈림목(ma240<close<ma50) + s3_k 상승 + 2연속 양봉
+    - 청산: 수익이탈/ 무조건 -7% 손절/ ma50하락이탈/ 흡보장 3%/ 단기 3% 지정가
+    """
+    df = df.copy()
+
+
+    required = ["Slope_1920", "MA50", "MA240", "MA480", "MA1920",
+                "MA480_Falling", "MA50_Falling", "S3_K", "Is_Two_Bulls"]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise KeyError(f"S3 전략 필요 컬럼 누락: {missing}")
+
+
+    c_arr = df["close"].values
+    h_arr = df["high"].values
+    l_arr = df["low"].values
+    ma50_arr = df["MA50"].values
+    ma240_arr = df["MA240"].values
+    ma480_arr = df["MA480"].values
+    ma1920_arr = df["MA1920"].values
+    slope1920_arr = df["Slope_1920"].values
+    ma480_falling_arr = df["MA480_Falling"].values
+    ma50_falling_arr = df["MA50_Falling"].values
+    s3k_arr = df["S3_K"].values
+    bulls_arr = df["Is_Two_Bulls"].values
+
+
+    n = len(df)
+    sig_arr = np.full(n, -1, dtype=int)
+    reason_arr = np.full(n, "", dtype=object)
+    exec_price_arr = np.full(n, np.nan, dtype=float)
+
+
+    in_pos = False
+    avg_p = 0.0
+    entry_idx = -1
+
+
+    # 보유 중 50선 아래 피벗 저점 카운트
+    ma50_pvlow_count = 0
+
+
+    for i in range(n):
+        c = c_arr[i]
+        h = h_arr[i]
+        l = l_arr[i]
+        ma50 = ma50_arr[i]
+        ma240 = ma240_arr[i]
+        ma480 = ma480_arr[i]
+        ma1920 = ma1920_arr[i]
+        slope1920 = slope1920_arr[i]
+        ma480_falling = bool(ma480_falling_arr[i]) if not np.isnan(ma480_falling_arr[i]) else False
+        ma50_falling = bool(ma50_falling_arr[i]) if not np.isnan(ma50_falling_arr[i]) else False
+        s3k = s3k_arr[i]
+        bulls = bulls_arr[i]
+
+
+        # S3_K 상승 전환: 현재 > 직전
+        s3k_rising = False
+        if i > 0 and not np.isnan(s3k) and not np.isnan(s3k_arr[i - 1]):
+            s3k_rising = s3k > s3k_arr[i - 1]
+
+
+        if in_pos:
+            duration = i - entry_idx
+            exit_reason = ""
+            exit_px = np.nan
+
+
+            # 1. 수익 이탈: duration>20 & close>=avg_p*1.03 & ma50_falling & low<ma240
+            if duration > 20 and c >= avg_p * (1.0 + tp_pct) and ma50_falling and l < ma240:
+                exit_reason = "S3_수익이탈"
+                exit_px = c
+            # 2. 무조건 손절: close <= avg_p * 0.93
+            elif c <= avg_p * (1.0 - sl_pct):
+                exit_reason = "S3_손절(-7%)"
+                exit_px = c
+            # 3. 50선 하락 이탈: pvlow>=2 & close<ma50 & close>ma1920
+            elif ma50_pvlow_count >= 2 and c < ma50 and c > ma1920:
+                exit_reason = "S3_ma50하락"
+                exit_px = c
+            # 4. 흡보장 익절: 0 < slope_1920 < 0.05 & close >= avg_p * 1.03
+            elif 0.0 < slope1920 < 0.05 and c >= avg_p * (1.0 + tp_pct):
+                exit_reason = "S3_흡보3%"
+                exit_px = c
+            # 5. 단기 익절: duration<10 & high >= avg_p * 1.03 (지정가)
+            elif duration < 10 and h >= avg_p * (1.0 + tp_pct):
+                exit_reason = "S3_단기3%"
+                exit_px = avg_p * (1.0 + tp_pct)
+
+
+            if exit_reason:
+                in_pos = False
+                avg_p = 0.0
+                entry_idx = -1
+                sig_arr[i] = -1
+                reason_arr[i] = exit_reason
+                exec_price_arr[i] = exit_px
+                ma50_pvlow_count = 0
+            else:
+                sig_arr[i] = 1
+                # 보유 중 50선 아래 피벗 저점 카운트
+                if c < ma50 and i >= 20 and i < n - 20:
+                    window_start = max(0, i - 20)
+                    window_end = min(n, i + 21)
+                    is_pv_low = l_arr[i - 20] == np.min(l_arr[window_start:window_end])
+                    if is_pv_low:
+                        ma50_pvlow_count += 1
+            continue
+
+
+        # 진입 조건
+        if (
+            not np.isnan(slope1920) and slope1920 > 0.0
+            and not np.isnan(ma50) and not np.isnan(ma240) and not np.isnan(ma480)
+            and (ma50 > ma240 > ma480)
+            and ma480_falling
+            and (c < ma50)
+            and (c > ma240)
+            and s3k_rising
+            and bool(bulls)
+        ):
+            in_pos = True
+            avg_p = c
+            entry_idx = i
+            sig_arr[i] = 1
+            reason_arr[i] = "S3진입"
+            exec_price_arr[i] = c
+            ma50_pvlow_count = 0
+        else:
+            sig_arr[i] = -1
+
+
+    df["signal"] = sig_arr
+    df["position"] = df["signal"].diff().fillna(0)
+    df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
+    return df
+
+
+
+
 def soxl_s1_stable_strategy(
     df: pd.DataFrame,
     ma50_gap: float = 0.02,
