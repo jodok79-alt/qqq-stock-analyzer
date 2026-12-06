@@ -10,6 +10,7 @@ from strategy import (
     soxl_s2_rsi_strategy,
     soxl_s3_trend_strategy,
     soxl_s5_macd_reversal_strategy,
+    soxl_s8_pivot_low_strategy,
     run_backtest,
 )
 
@@ -65,6 +66,7 @@ with st.sidebar:
             "SOXL S2 RSI 과매도 (최적화)",
             "SOXL S3 상승 전환 (최적화)",
             "SOXL S5 MACD 급락 반등 (스윙)",
+            "SOXL S8 피벗로우 상승 (스윙)",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
@@ -115,6 +117,17 @@ with st.sidebar:
     else:
         s5_macd_thresh, s5_stoch_d, s5_pvlow_bars, s5_pvlow_drop = -0.02, 35.0, 50, 0.05
         s5_tp, s5_sl, s5_protect, s5_early = 0.25, 0.07, 0.10, 2
+
+    # S8 파라미터
+    if strategy_choice == "SOXL S8 피벗로우 상승 (스윙)":
+        with st.expander("🛠️ S8 피벗로우 파라미터", expanded=False):
+            s8_tp = st.number_input("S8 목표가 익절 (%)", value=30.0, min_value=5.0, max_value=50.0, step=5.0) / 100
+            s8_sl = st.number_input("S8 손절 (%)", value=15.0, min_value=5.0, max_value=30.0, step=5.0) / 100
+            s8_rsi_overbought = st.number_input("S8 RSI 과매수 기준", value=88.0, min_value=70.0, max_value=95.0, step=2.0)
+            s8_min_duration = st.number_input("S8 최소 기간손절 봉수", value=20, min_value=10, max_value=50, step=5)
+            s8_pvhigh_count = st.number_input("S8 피벗하이 카운트 기준", value=1, min_value=1, max_value=5, step=1)
+    else:
+        s8_tp, s8_sl, s8_rsi_overbought, s8_min_duration, s8_pvhigh_count = 0.30, 0.15, 88.0, 20, 1
 
 def load_and_prepare_data(path: str):
     """CSV를 로드하고 전체 구간에 대해 지표를 사전 계산하여 워밍업 손실을 방지합니다."""
@@ -295,6 +308,14 @@ with tab3:
             profit_protect_pct=s5_protect,
             early_stop_bars=s5_early,
         ),
+        "SOXL S8 피벗로우 상승 (스윙)": lambda d: soxl_s8_pivot_low_strategy(
+            d,
+            tp_pct=s8_tp,
+            sl_pct=s8_sl,
+            rsi_overbought=s8_rsi_overbought,
+            min_duration_period_sl=s8_min_duration,
+            pvhigh_count_thresh=s8_pvhigh_count,
+        ),
     }
 
     strat_fn = strategies[strategy_choice]
@@ -420,6 +441,25 @@ with tab3:
                 "수익반납: +10% 이상 후 MA50 하향 도람",
                 "단기손절: 2봉 미만 고가 < 평단가",
                 "손절: -7%"
+            ]
+        },
+        "SOXL S8 피벗로우 상승 (스윙)": {
+            "진입": [
+                "30봉 피벗 로우 확정 (not na)",
+                "중장기 역배열 (MA240 < MA480 < MA960 < MA1920)",
+                "피벗 로우 상승 (> 직전 피벗 로우)",
+                "직전 피벗 로우 < MA1920[60] * 0.7",
+                "MA960 아래 & 직전 피벗 로우 * 1.05 이상",
+                "30봉 전 RSI < 30"
+            ],
+            "청산": [
+                "지정가 익절: +30%",
+                "S8익절: slope_1920 > 0 & high > MA1920 * 1.3",
+                "rsi익절: close > 평단가 & RSI > 88",
+                "960익절: high > MA960 * 0.995",
+                "손절: -15%",
+                "피벗하이: 직전대비 낮은 피벗하이 2회 이상",
+                "기간손절: 20봉 초과 후 close < MA240"
             ]
         }
     }

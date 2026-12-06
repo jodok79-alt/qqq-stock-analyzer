@@ -144,6 +144,26 @@ def add_soxl_strategy_indicators(df: pd.DataFrame, copy: bool = True) -> pd.Data
         pv_low_idx.append(last_idx)
     df["Last_PvLow_Idx"] = pv_low_idx
 
+    # S8: 피벗 로우(30,30), 피벗 하이(30,30), 중장기 역배열
+    df["Is_Bearish_240"] = (
+        (df["MA240"] < df["MA480"])
+        & (df["MA480"] < df["MA960"])
+        & (df["MA960"] < df["MA1920"])
+    )
+    # 피벗 로우(30,30)
+    win_min_30 = l.rolling(window=61, min_periods=61).min()
+    is_pv_low_30 = l.shift(30) == win_min_30
+    df["PvLow_Point_30"] = np.where(is_pv_low_30, l.shift(30), np.nan)
+    df["Prev_PvLow_30"] = pd.Series(df["PvLow_Point_30"], index=df.index).ffill()
+    # 피벗 하이(30,30)
+    win_max_30 = h.rolling(window=61, min_periods=61).max()
+    is_pv_high_30 = h.shift(30) == win_max_30
+    df["PvHigh_Point_30"] = np.where(is_pv_high_30, h.shift(30), np.nan)
+    df["Prev_PvHigh_30"] = pd.Series(df["PvHigh_Point_30"], index=df.index).ffill()
+    # 30봉 전 RSI, 60봉 전 MA1920
+    df["RSI_Shift30"] = df["RSI"].shift(30)
+    df["MA1920_Shift60"] = df["MA1920"].shift(60)
+
     return df
 
 
