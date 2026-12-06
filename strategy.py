@@ -522,13 +522,14 @@ def soxl_s7_pullback_strategy(
     df: pd.DataFrame,
     rsi_thresh: float = 30.0,
     tp_pct: float = 0.10,
+    sl_pct: float = 0.07,
     min_bars_for_sl: int = 10,
     pvhigh_count_target: int = 5,
 ) -> pd.DataFrame:
     """
-    SOXL S7 눈림목 스윙 전략
-    - 정배열 + MA480 상향 도람 + RSI 과매도 눈림목 진입
-    - TP: +10% 지정가 / 방어: MA960 하향 도람, 고점 도달, 하락반전, 하락케들
+    SOXL S7 눌림목 스윙 전략
+    - 정배열 + MA480 상향 도람 + RSI 과매도 눌림목 진입
+    - TP: +10% 지정가 / SL: -7% / 방어: MA960 하향 도람, 고점 도달, 하락반전, 하락케들
     """
     df = df.copy()
     required = [
@@ -621,6 +622,13 @@ def soxl_s7_pullback_strategy(
                 if down_turn[i] and c_v[i] >= avg_p:
                     exit_price = c_v[i]
                     exit_reason = "S7하락케들"
+
+            # 5우선: 손절 (-X%)
+            if not exit_reason:
+                sl_price = avg_p * (1.0 - sl_pct)
+                if c_v[i] < sl_price:
+                    exit_price = c_v[i]
+                    exit_reason = f"S7손절({int(round(-sl_pct * 100))}%)"
 
             if exit_reason:
                 sig_arr[i] = -1

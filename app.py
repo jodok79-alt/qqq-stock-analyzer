@@ -66,7 +66,7 @@ with st.sidebar:
             "SOXL S2 RSI 과매도 (최적화)",
             "SOXL S3 상승 전환 (최적화)",
             "SOXL S5 MACD 급락 반등 (스윙)",
-            "SOXL S7 눈림목 스윙",
+            "SOXL S7 눌림목 스윙",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
@@ -119,14 +119,15 @@ with st.sidebar:
         s5_tp, s5_sl, s5_protect, s5_early = 0.25, 0.07, 0.10, 2
 
     # S7 파라미터
-    if strategy_choice == "SOXL S7 눈림목 스윙":
-        with st.expander("🛠️ S7 눈림목 파라미터", expanded=False):
+    if strategy_choice == "SOXL S7 눌림목 스윙":
+        with st.expander("🛠️ S7 눌림목 파라미터", expanded=False):
             s7_rsi_thresh = st.number_input("S7 RSI 과매도 기준 (≤)", value=30.0, min_value=10.0, max_value=50.0, step=5.0)
             s7_tp = st.number_input("S7 목표가 익절 (%)", value=10.0, min_value=3.0, max_value=30.0, step=1.0) / 100
+            s7_sl = st.number_input("S7 손절 (%)", value=7.0, min_value=1.0, max_value=20.0, step=1.0) / 100
             s7_min_sl_bars = st.number_input("S7 최소 손절 봉수", value=10, min_value=5, max_value=50, step=5)
             s7_pvhigh_target = st.number_input("S7 고점 도달 카운트", value=5, min_value=3, max_value=10, step=1)
     else:
-        s7_rsi_thresh, s7_tp, s7_min_sl_bars, s7_pvhigh_target = 30.0, 0.10, 10, 5
+        s7_rsi_thresh, s7_tp, s7_sl, s7_min_sl_bars, s7_pvhigh_target = 30.0, 0.10, 0.07, 10, 5
 
 
 def load_and_prepare_data(path: str):
@@ -308,10 +309,11 @@ with tab3:
             profit_protect_pct=s5_protect,
             early_stop_bars=s5_early,
         ),
-        "SOXL S7 눈림목 스윙": lambda d: soxl_s7_pullback_strategy(
+        "SOXL S7 눌림목 스윙": lambda d: soxl_s7_pullback_strategy(
             d,
             rsi_thresh=s7_rsi_thresh,
             tp_pct=s7_tp,
+            sl_pct=s7_sl,
             min_bars_for_sl=s7_min_sl_bars,
             pvhigh_count_target=s7_pvhigh_target,
         ),
@@ -381,6 +383,96 @@ with tab3:
         st.plotly_chart(fig_pnl, use_container_width=True)
     else:
         st.info("선택한 기간 및 전략에서 거래 내역이 없습니다.")
+
+    # 전략별 진입/청산 조건 설명
+    strategy_docs = {
+        "SOXL S1 안정형 (Ver0.7)": {
+            "진입": [
+                "RSI(14) 과매도 (≤ 30)",
+                "RSI 스토캠튰크 과매도 (≤ 20)",
+                "MACD 신호선 양전환 (MACD > Signal)",
+                "붕막 양봉 (근접 음봉 반전)"
+            ],
+            "청산": [
+                "목표가 지정가 익절 (Ver0.7 기준)",
+                "수익반납 (고점 이후 도람 시)",
+                "RSI 과매수 초과 (≥ 70) + 역배열 확인",
+                "MACD 음전환 및 5% 손절"
+            ]
+        },
+        "SOXL S2 RSI 과매도 (최적화)": {
+            "진입": [
+                "RSI(14) 과매도 (≤ 25)",
+                "RSI 스토캠튰크 과매도 (≤ 20)",
+                "MACD 신호선 양전환",
+                "붕막 양봉 (근접 음봉 반전)"
+            ],
+            "청산": [
+                "RSI 과매수 초과 (≥ 70) + 역배열 확인",
+                "RSI 스토캠튰크 과매수 초과",
+                "MACD 음전환",
+                "5% 손절"
+            ]
+        },
+        "SOXL S3 상승 전환 (최적화)": {
+            "진입": [
+                "240선 상향 도람 (crossover)",
+                "MACD 신호선 양전환",
+                "960선 상승 기울기",
+                "5봉 상승 추세",
+                "양봉 바 확인"
+            ],
+            "청산": [
+                "240선 하향 도람 (crossunder)",
+                "도람시 5% 손절",
+                "수익반납 (고점 이후 도람)"
+            ]
+        },
+        "SOXL S5 MACD 급락 반등 (스윙)": {
+            "진입": [
+                "전체 역배열 (MA50 < MA240 < MA480 < MA960 < MA1920)",
+                "MACD/close ≤ -2% (급락 확인)",
+                "MACD 비율 최소값 다음 반등",
+                "스토캠스틱 D 과매도 (≤ 35)",
+                "PvLow 5% 추가 하락 (≤ 50봉 이내)",
+                "양봉 진입"
+            ],
+            "청산": [
+                "지정가 익절: +25%",
+                "수익반납: +10% 이상 후 MA50 하향 도람",
+                "단기손절: 2봉 미만 고가 < 평단가",
+                "손절: -7%"
+            ]
+        },
+        "SOXL S7 눌림목 스윙": {
+            "진입": [
+                "전체 정배열 (MA50 > MA240 > MA480 > MA960 > MA1920)",
+                "MA480 상향 도람 (crossover)",
+                "close > MA960",
+                "MA960 10봉 상승",
+                "slope_1920 > 0",
+                "RSI ≤ 30 (과매도)"
+            ],
+            "청산": [
+                "지정가 익절: +10%",
+                "S7손절: 10봉 초과 후 MA960 하향 도람",
+                "고점도달: pivot_high_count ≥ 5 & slope_1920 > 0",
+                "하락반전: slope_240 < 0 & open > MA240 & close < MA240",
+                "하락케들: 수익권 이상에서 하락 반전 캔들",
+                "손절: -7%"
+            ]
+        }
+    }
+
+    if strategy_choice in strategy_docs:
+        with st.expander(f"📋 {strategy_choice} 진입/청산 조건"):
+            doc = strategy_docs[strategy_choice]
+            st.markdown("**진입 조건**")
+            for item in doc["진입"]:
+                st.markdown(f"- {item}")
+            st.markdown("**청산 조건**")
+            for item in doc["청산"]:
+                st.markdown(f"- {item}")
 
 st.sidebar.markdown("---")
 # 코드 버전 표시 (최신 수정 시간)
