@@ -6,5 +6,14 @@
     "tp_pct": 0.15,
     "sl_pct": 0.2,
     "req_p240": true
+  },
+  "S26": {
+    "gap": 0.055,
+    "sl": 0.035,
+    "tp_small": 0.04,
+    "tp_aligned": 0.1,
+    "short_tp": 0.02,
+    "max_dur_time": 150,
+    "max_dur_short": 20
   }
 }

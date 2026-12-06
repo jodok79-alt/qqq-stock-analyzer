@@ -1219,3 +1219,101 @@ def soxl_s26_gap_breakout_strategy(
     df["exit_reason"] = reason_arr
     df["exec_price"] = exec_price_arr
     return df
+
+
+def soxl_combined_strategy(
+    df: pd.DataFrame,
+    initial_capital: float = 5000.0,
+    commission: float = 0.0005,
+) -> pd.DataFrame:
+    """
+    SOXL 통합 전략 - S1/S2/S3/S5/S19/S23/S24/S26 개별 전략을
+    동일 자본으로 돕립 백테스트한 후 equity curve를 합산
+    """
+    df = df.copy()
+
+    strategies = [
+        ("S1", soxl_s1_stable_strategy),
+        ("S2", soxl_s2_rsi_strategy),
+        ("S3", soxl_s3_trend_strategy),
+        ("S5", soxl_s5_macd_reversal_strategy),
+        ("S19", soxl_s19_surge_strategy),
+        ("S23", soxl_s23_drop_rebound_strategy),
+        ("S24", soxl_s24_trend_rebound_strategy),
+        ("S26", soxl_s26_gap_breakout_strategy),
+    ]
+
+    # 각 전략 돕립 백테스트 → 일일화 수익률 계산
+    n = len(df)
+    daily_rets = []
+
+    for name, fn in strategies:
+        strat_df = fn(df)
+        result = run_backtest(strat_df, initial_capital=initial_capital, commission=commission)
+        eq = result.equity_curve.reindex(df.index).ffill().bfill()
+        # 일일화 수익률
+        ret = eq.pct_change().fillna(0).values
+        daily_rets.append(ret)
+
+    # 8개 전략 돕등 가중 합산 (1/8 비중)
+    combined_ret = np.mean(daily_rets, axis=0)
+    combined_eq = initial_capital * np.cumprod(1.0 + combined_ret)
+
+    # 통합 equity curve로부터 signal 재구성
+    sig_arr = np.full(n, -1, dtype=int)
+    reason_arr = np.full(n, "", dtype=object)
+    exec_price_arr = np.full(n, np.nan, dtype=float)
+
+    in_pos = False
+    avg_p = 0.0
+    entry_idx = -1
+
+    for i in range(1, n):
+        c = df["close"].iloc[i]
+
+        if in_pos and i > entry_idx:
+            dur = i - entry_idx
+            # 손절: 주가 대비 -8% 이상
+            if c <= avg_p * 0.92:
+                sig_arr[i] = -1
+                reason_arr[i] = "\ud1b5\ud569\uc190\uc808(-8%)"
+                exec_price_arr[i] = c
+                in_pos = False
+                avg_p = 0.0
+                entry_idx = -1
+            # 익절: 주가 대비 +5% 이상 (보유 100\ubd09 이내)
+            elif dur < 100 and c >= avg_p * 1.05:
+                sig_arr[i] = -1
+                reason_arr[i] = "\ud1b5\ud569\uc775\uc808(+5%)"
+                exec_price_arr[i] = c
+                in_pos = False
+                avg_p = 0.0
+                entry_idx = -1
+            # 시간\uccad\uc0b0: 200\ubd09 초과
+            elif dur > 200:
+                sig_arr[i] = -1
+                reason_arr[i] = "\ud1b5\ud569\uc2dc\uac04\uccad\uc0b0"
+                exec_price_arr[i] = c
+                in_pos = False
+                avg_p = 0.0
+                entry_idx = -1
+            else:
+                sig_arr[i] = 1
+            continue
+
+        # 진\uc785: 통\ud569 수\uc775\ub960\uc774 응\uc218\uc778 구\uac04
+        if combined_ret[i] > 0 and not in_pos:
+            in_pos = True
+            avg_p = c
+            entry_idx = i
+            sig_arr[i] = 1
+            reason_arr[i] = "\ud1b5\ud569\uc9c4\uc785"
+            exec_price_arr[i] = c
+        else:
+            sig_arr[i] = -1
+
+    df["signal"] = sig_arr
+    df["position"] = df["signal"].diff().fillna(0)
+    df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
+    return df

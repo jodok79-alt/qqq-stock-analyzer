@@ -15,6 +15,7 @@ from strategy import (
     soxl_s23_drop_rebound_strategy,
     soxl_s24_trend_rebound_strategy,
     soxl_s26_gap_breakout_strategy,
+    soxl_combined_strategy,
     run_backtest,
 )
 
@@ -88,6 +89,7 @@ with st.sidebar:
             "SOXL S23 저점 이탈 반등 (스윙)",
             "SOXL S24 상승 추세 저점 갱신 반등 (스윙)",
             "SOXL S26 갱상승 후 돌파 (스윙)",
+            "SOXL 통합 (모든 전략)",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
@@ -465,6 +467,7 @@ with tab2:
             max_dur_time=s26_max_dur_time,
             max_dur_short=s26_max_dur_short,
         ),
+        "SOXL 통합 (모든 전략)": lambda d: soxl_combined_strategy(d, initial_capital=initial_capital, commission=commission),
     }
 
     strat_fn = strategies[strategy_choice]
@@ -650,6 +653,16 @@ with tab2:
                 "S26 960익절: close > MA960 상향 도람 & close > 진입가",
                 "S26 손절(-4.0%): close <= 진입가 * 0.96",
                 "S26 시간청산: 150봉 초과 & close > 진입가"
+            ]
+        },
+        "SOXL 통합 (모든 전략)": {
+            "진입": [
+                "S1/S2/S3/S5/S19/S23/S24/S26 전략 중 어느 하나라도 진입 신호가 발생하면 진입",
+                "동시에 하나의 포지션만 보유 (다른 전략의 진입 신호는 무시)"
+            ],
+            "청산": [
+                "진입한 전략의 청산 조건이 충족되면 청산",
+                "또는 다\른 전략의 청산 신호가 먼저 발생하면 청산"
             ]
         }
     }
