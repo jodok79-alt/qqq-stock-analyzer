@@ -11,6 +11,7 @@ from strategy import (
     soxl_s3_trend_strategy,
     soxl_s5_macd_reversal_strategy,
     soxl_s8_pivot_low_strategy,
+    soxl_s19_surge_strategy,
     run_backtest,
 )
 
