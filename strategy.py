@@ -724,26 +724,26 @@ def soxl_s19_surge_strategy(
                 lp = avg_p * (1.0 + tp_short_pct)
                 if o >= lp:
                     exit_price = o
-                    exit_reason = f"ex19(+{int(round(tp_short_pct * 100))}%)"
+                    exit_reason = f"ex19(+{tp_short_pct * 100:.1f}%)"
                 elif h >= lp:
                     exit_price = lp
-                    exit_reason = f"ex19(+{int(round(tp_short_pct * 100))}%)"
+                    exit_reason = f"ex19(+{tp_short_pct * 100:.1f}%)"
 
             # 2) 장기 익젔 (duration >= 10): limit = avg_p * 1.12 - 장중 즉시
             if not exit_reason and bars_in_trade >= short_dur:
                 lp = avg_p * (1.0 + tp_long_pct)
                 if o >= lp:
                     exit_price = o
-                    exit_reason = f"take {int(round(tp_long_pct * 100))}%"
+                    exit_reason = f"take {tp_long_pct * 100:.1f}%"
                 elif h >= lp:
                     exit_price = lp
-                    exit_reason = f"take {int(round(tp_long_pct * 100))}%"
+                    exit_reason = f"take {tp_long_pct * 100:.1f}%"
 
             # 3) 손절: close <= avg_p * 0.97 - 봉 마감
             if not exit_reason:
                 if c <= avg_p * (1.0 - sl_pct):
                     exit_price = c
-                    exit_reason = f"손절(-{int(round(sl_pct * 100))}%)"
+                    exit_reason = f"손절(-{sl_pct * 100:.1f}%)"
 
             # 4) 패턴 청산: 연속 양봉 2봉 + 하락 반전 음봉 - 봉 마감
             if not exit_reason and i >= 2:
