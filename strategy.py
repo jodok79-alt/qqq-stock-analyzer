@@ -752,16 +752,7 @@ def soxl_s19_surge_strategy(
                 exit_price = c
                 exit_reason = f"손절(-{sl_pct * 100:.1f}%)"
 
-            # 4) 패턴 청산: 직전 2연속 양봉 + 현재 음봉 - 봉 마감
-            if not exit_reason and i >= 2:
-                prev_bull1 = c_v[i - 1] > o_v[i - 1]
-                prev_bull2 = c_v[i - 2] > o_v[i - 2]
-                down_turn = c < o
-                if prev_bull1 and prev_bull2 and down_turn:
-                    exit_price = c
-                    exit_reason = "S19익절"
-
-            # 5) 급락 청산: open < close[1] * 0.96 - 봉 마감
+            # 4) 급락 청산: open < close[1] * 0.96 - 봉 마감
             if not exit_reason and i >= 1 and o < c_v[i - 1] * 0.96:
                 exit_price = c
                 exit_reason = "급락(-4%)"
