@@ -401,8 +401,14 @@ with tab3:
     fig_signal.add_trace(go.Scatter(x=df["ts_event"].iloc[::step], y=df["close"].iloc[::step], mode="lines", name=symbol_name, line=dict(color="#1f77b4", width=1.2)))
 
 
-    buy_signals = strat_df[strat_df["position"] == 2]
-    sell_signals = strat_df[strat_df["position"] == -2]
+    # 첫 봉 진입도 마커로 표시하기 위해 prepend=-1 로 diff 계산
+    sig_vals = strat_df["signal"].values
+    pos_marker = np.diff(sig_vals, prepend=-1)
+    strat_df["position_marker"] = pos_marker
+
+
+    buy_signals = strat_df[strat_df["position_marker"] == 2]
+    sell_signals = strat_df[strat_df["position_marker"] == -2]
 
 
     fig_signal.add_trace(go.Scatter(x=buy_signals["ts_event"], y=buy_signals["low"] * 0.995, mode="markers", name="매수", marker=dict(color="green", size=11, symbol="triangle-up")))

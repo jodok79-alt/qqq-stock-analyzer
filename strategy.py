@@ -450,8 +450,10 @@ def run_backtest(
     long_only: bool = True,
 ) -> BacktestResult:
     """
-    백테스팅을 실행합니다. (봉 마감 체결 기준)
-    signal: 1=매수 유지, -1=청산/관망, 0=이전 상태 유지
+    백테스팅을 실행합니다.
+    - signal: 1=매수 유지, -1=청산/관망
+    - exec_price 컬럼 존재 시 지정가 체결 반영
+    - 데이터 종료 시 미청산 포지션은 강제 청산 기록
     """
     result = BacktestResult()
     df = df.copy().reset_index(drop=True)
@@ -462,78 +464,75 @@ def run_backtest(
         return result
 
 
-    held_signal = df["signal"].replace(0, np.nan).ffill().fillna(-1)
-    raw_signal = held_signal.shift(1).fillna(-1)
-    df["pos_state"] = np.where(raw_signal > 0, 1, 0) if long_only else raw_signal
-
-
-    df["returns"] = df["close"].pct_change().fillna(0)
-    df["position_change"] = df["pos_state"].diff().abs().fillna(0)
-    df["strategy_returns"] = df["pos_state"] * df["returns"] - df["position_change"] * commission
-    result.equity_curve = initial_capital * (1 + df["strategy_returns"]).cumprod()
-
-
-    # 거래 내역 추출 (지정가 체결 지원: exec_price 컬럼 존재 시 해당 가격 사용)
-    pos_arr = df["pos_state"].values
-    close_arr = df["close"].values
+    c_arr = df["close"].values
     ts_arr = df["ts_event"].values if "ts_event" in df.columns else df.index.values
     reason_arr = df["exit_reason"].values if "exit_reason" in df.columns else None
     exec_arr = df["exec_price"].values if "exec_price" in df.columns else None
 
 
+    n = len(df)
     trades = []
     in_pos = False
     entry_price = 0.0
     entry_time = None
+    entry_idx = -1
+    position = 0
 
 
-    for i in range(1, len(df)):
-        if not in_pos and pos_arr[i] > 0:
+    # === Phase 1: 거래 내역 추출 ===
+    for i in range(n):
+        sig = df["signal"].iloc[i]
+
+
+        if not in_pos and sig == 1:
             in_pos = True
-            # 진입가: exec_price가 있으면 그것을, 없으면 이전 봉 종가 사용
-            entry_price = exec_arr[i - 1] if exec_arr is not None and not np.isnan(exec_arr[i - 1]) else close_arr[i - 1]
-            entry_time = ts_arr[i - 1]
-        elif in_pos and pos_arr[i] == 0:
-            # 청산가: exec_price가 있으면 그것을, 없으면 이전 봉 종가 사용
-            exit_price = exec_arr[i - 1] if exec_arr is not None and not np.isnan(exec_arr[i - 1]) else close_arr[i - 1]
+            entry_idx = i
+            entry_price = exec_arr[i] if exec_arr is not None and not np.isnan(exec_arr[i]) else c_arr[i]
+            entry_time = ts_arr[i]
+            position = 1 if long_only else 1
+
+
+        elif in_pos and sig == -1:
+            exit_price = exec_arr[i] if exec_arr is not None and not np.isnan(exec_arr[i]) else c_arr[i]
             pnl_pct = ((exit_price / entry_price) * (1 - commission) / (1 + commission) - 1.0) * 100
+
+
             trade = {
                 "entry_time": entry_time,
-                "exit_time": ts_arr[i - 1],
+                "exit_time": ts_arr[i],
                 "entry_price": round(float(entry_price), 4),
                 "exit_price": round(float(exit_price), 4),
-                "position": 1,
+                "position": position,
                 "pnl_pct": round(float(pnl_pct), 2),
             }
             if reason_arr is not None:
-                trade["reason"] = reason_arr[i - 1]
+                trade["reason"] = reason_arr[i]
             trades.append(trade)
+
+
             in_pos = False
+            position = 0
+
+
+    # 데이터 종료 시 미청산 포지션 강제 청산
+    if in_pos:
+        exit_price = c_arr[-1]
+        pnl_pct = ((exit_price / entry_price) * (1 - commission) / (1 + commission) - 1.0) * 100
+        trade = {
+            "entry_time": entry_time,
+            "exit_time": ts_arr[-1],
+            "entry_price": round(float(entry_price), 4),
+            "exit_price": round(float(exit_price), 4),
+            "position": position,
+            "pnl_pct": round(float(pnl_pct), 2),
+            "reason": "강제청산(종료)",
+        }
+        trades.append(trade)
+        in_pos = False
 
 
     result.trades = trades
     result.num_trades = len(trades)
-
-
-    # exec_price 기반 정확한 자본곱선 재계산 (지정가 체결 반영)
-    if exec_arr is not None and trades:
-        eq_vals = []
-        curr_cap = initial_capital
-        trade_idx = 0
-        for i in range(len(df)):
-            if trade_idx < len(trades):
-                t = trades[trade_idx]
-                et = pd.Timestamp(t["entry_time"])
-                xt = pd.Timestamp(t["exit_time"])
-                curr_t = pd.Timestamp(ts_arr[i])
-                if curr_t >= et and curr_t <= xt:
-                    if curr_t == xt:
-                        # 청산 봉: 수익률 반영
-                        pnl_mult = (1 + t["pnl_pct"] / 100)
-                        curr_cap *= pnl_mult
-                        trade_idx += 1
-            eq_vals.append(curr_cap)
-        result.equity_curve = pd.Series(eq_vals, index=df.index)
 
 
     if trades:
@@ -546,6 +545,51 @@ def run_backtest(
         result.profit_factor = (sum(wins) / total_loss) if total_loss > 0 else float("inf")
 
 
+    # === Phase 2: 자본곱선 계산 ===
+    has_exec = exec_arr is not None and trades
+
+
+    if has_exec:
+        # exec_price 지원: 거래 기반 자본곱선 (지정가 체결 반영)
+        eq_arr = np.full(n, initial_capital, dtype=float)
+        curr_cap = initial_capital
+        trade_idx = 0
+
+
+        for i in range(n):
+            if trade_idx < len(trades):
+                t = trades[trade_idx]
+                et = pd.Timestamp(t["entry_time"])
+                xt = pd.Timestamp(t["exit_time"])
+                curr_t = pd.Timestamp(ts_arr[i])
+
+
+                if curr_t > et and curr_t <= xt:
+                    if curr_t == xt:
+                        pnl_mult = (1 + t["pnl_pct"] / 100)
+                        curr_cap *= pnl_mult
+                        trade_idx += 1
+                elif curr_t > xt:
+                    trade_idx += 1
+
+
+            eq_arr[i] = curr_cap
+
+
+        result.equity_curve = pd.Series(eq_arr, index=df.index)
+    else:
+        # S1: 봉 마감 체결 (기존 방식)
+        held_signal = df["signal"].replace(0, np.nan).ffill().fillna(-1)
+        raw_signal = held_signal.shift(1).fillna(-1)
+        df["pos_state"] = np.where(raw_signal > 0, 1, 0) if long_only else raw_signal
+
+
+        df["returns"] = df["close"].pct_change().fillna(0)
+        df["position_change"] = df["pos_state"].diff().abs().fillna(0)
+        df["strategy_returns"] = df["pos_state"] * df["returns"] - df["position_change"] * commission
+        result.equity_curve = initial_capital * (1 + df["strategy_returns"]).cumprod()
+
+
     final_value = result.equity_curve.iloc[-1]
     result.total_return = (final_value / initial_capital - 1) * 100
 
@@ -555,11 +599,7 @@ def run_backtest(
 
 
     bars_per_year = len(df) / years
-    # exec_price 재계산 시 일일 수익률이 더 정확해야 하므로 거래 내역 기반으로 일일 수익률 재계산
-    if exec_arr is not None and trades:
-        daily_rets = result.equity_curve.pct_change().fillna(0)
-    else:
-        daily_rets = df["strategy_returns"].dropna()
+    daily_rets = result.equity_curve.pct_change().fillna(0)
     if daily_rets.std() > 0:
         result.sharpe_ratio = (daily_rets.mean() / daily_rets.std()) * np.sqrt(bars_per_year)
 
