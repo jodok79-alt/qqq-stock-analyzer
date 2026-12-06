@@ -117,10 +117,14 @@ def add_soxl_strategy_indicators(df: pd.DataFrame, copy: bool = True) -> pd.Data
     df["Last_PvLow"] = pd.Series(df["PvLow_Point"], index=df.index).ffill()
     df["MA50_Shift20"] = df["MA50"].shift(20)
 
-    # 2연속 양봉 및 Crossunder
+    # 2연속 양봉 및 Crossover/Crossunder
     df["Is_Two_Bulls"] = (c > o) & (c.shift(1) > o.shift(1))
     df["CU_Low_MA240"] = (l < df["MA240"]) & (l.shift(1) >= df["MA240"].shift(1))
     df["CU_Close_MA50"] = (c < df["MA50"]) & (c.shift(1) >= df["MA50"].shift(1))
+    df["CO_Close_MA10"] = (c > df["MA10"]) & (c.shift(1) <= df["MA10"].shift(1))
+    df["CU_Close_MA240"] = (c < df["MA240"]) & (c.shift(1) >= df["MA240"].shift(1))
+    df["CU_Close_MA960"] = (c < df["MA960"]) & (c.shift(1) >= df["MA960"].shift(1))
+    df["CO_Close_MA960"] = (c > df["MA960"]) & (c.shift(1) <= df["MA960"].shift(1))
 
     # S5: MACD 비율 및 전체 역배열
     if "MACD" in df.columns:

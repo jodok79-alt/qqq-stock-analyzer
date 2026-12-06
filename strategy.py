@@ -1047,3 +1047,175 @@ def soxl_s24_trend_rebound_strategy(
     df["exit_reason"] = reason_arr
     df["exec_price"] = exec_price_arr
     return df
+
+
+def soxl_s26_gap_breakout_strategy(
+    df: pd.DataFrame,
+    gap_pct: float = 0.04,
+    max_ma1920_mult: float = 1.30,
+    min_bear_count: int = 4,
+    sl_pct: float = 0.04,
+    tp_small_pct: float = 0.025,
+    tp_aligned_pct: float = 0.10,
+    short_tp_pct: float = 0.02,
+    max_dur_time: int = 150,
+    max_dur_short: int = 20,
+) -> pd.DataFrame:
+    """
+    SOXL S26 갱상승 후 돌파 전략
+    - 3단계: 갱상승 감지 → 눈림 음봉 누적 → MA10 도람 진입
+    - 청산: 960익절 / SL -4% / 시간청산 / 단기청산 / 2.5%·10% 지정가
+    """
+    df = df.copy()
+    req_cols = [
+        "MA10", "MA50", "MA240", "MA480", "MA960", "MA1920",
+        "CO_Close_MA10", "CU_Close_MA240", "CU_Close_MA960", "CO_Close_MA960",
+    ]
+    if any(c not in df.columns for c in req_cols):
+        from indicators import add_soxl_strategy_indicators
+        df = add_soxl_strategy_indicators(df, copy=False)
+
+    o_v = df["open"].values
+    h_v = df["high"].values
+    l_v = df["low"].values
+    c_v = df["close"].values
+    ma10_v = df["MA10"].values
+    ma50_v = df["MA50"].values
+    ma240_v = df["MA240"].values
+    ma480_v = df["MA480"].values
+    ma960_v = df["MA960"].values
+    ma1920_v = df["MA1920"].values
+    co10_v = df["CO_Close_MA10"].values.astype(bool)
+    cu240_v = df["CU_Close_MA240"].values.astype(bool)
+    cu960_v = df["CU_Close_MA960"].values.astype(bool)
+    co960_v = df["CO_Close_MA960"].values.astype(bool)
+
+    n = len(df)
+    sig_arr = np.full(n, -1, dtype=int)
+    reason_arr = np.full(n, "", dtype=object)
+    exec_price_arr = np.full(n, np.nan, dtype=float)
+
+    # S26 상태 관리
+    is_gap_up = False
+    s26_gap_low = 0.0
+    s26_bull_cout = 0
+
+    in_pos = False
+    avg_p = 0.0
+    entry_idx = -1
+
+    for i in range(1, n):
+        c = c_v[i]
+        o = o_v[i]
+        h = h_v[i]
+        l = l_v[i]
+
+        # ─── ① 갱상승 감지 ───
+        prev_h = h_v[i - 1]
+        prev_c = c_v[i - 1]
+        if (not is_gap_up and i >= 1
+                and not np.isnan(ma1920_v[i])
+                and not np.isnan(prev_h)
+                and prev_h * (1.0 + gap_pct) < l
+                and c < ma1920_v[i] * max_ma1920_mult):
+            is_gap_up = True
+            s26_gap_low = float(prev_c)
+            s26_bull_cout = 0
+
+        # ─── ② 눈림 음봉 누적 ───
+        if is_gap_up:
+            if o > c:
+                s26_bull_cout += 1
+
+            # ─── 초기화 조건 ───
+            if (l < s26_gap_low
+                    or (cu240_v[i] and not np.isnan(ma240_v[i]))
+                    or (cu960_v[i] and not np.isnan(ma960_v[i]))):
+                is_gap_up = False
+                s26_bull_cout = 0
+
+        # ─── 청산 ───
+        if in_pos and i > entry_idx:
+            dur = i - entry_idx
+            exit_price = np.nan
+            exit_reason = ""
+
+            # 정배열 판정
+            is_aligned = (
+                not np.isnan(ma10_v[i]) and not np.isnan(ma50_v[i])
+                and not np.isnan(ma240_v[i]) and not np.isnan(ma480_v[i])
+                and not np.isnan(ma960_v[i]) and not np.isnan(ma1920_v[i])
+                and ma10_v[i] > ma50_v[i] > ma240_v[i] > ma480_v[i] > ma960_v[i] > ma1920_v[i]
+            )
+
+            # 1) S26 청산(10%) - 정배열 시 지정가 익절
+            if dur >= 1 and is_aligned:
+                lp = avg_p * (1.0 + tp_aligned_pct)
+                if o >= lp:
+                    exit_price = o
+                    exit_reason = f"S26 청산({tp_aligned_pct * 100:.1f}%)"
+                elif h >= lp:
+                    exit_price = lp
+                    exit_reason = f"S26 청산({tp_aligned_pct * 100:.1f}%)"
+
+            # 2) S26 청산(2.5%) - 비정배열 시 지정가 익절
+            if not exit_reason and dur >= 1 and not is_aligned:
+                lp = avg_p * (1.0 + tp_small_pct)
+                if o >= lp:
+                    exit_price = o
+                    exit_reason = f"S26 청산({tp_small_pct * 100:.1f}%)"
+                elif h >= lp:
+                    exit_price = lp
+                    exit_reason = f"S26 청산({tp_small_pct * 100:.1f}%)"
+
+            # 3) S26 단기청산
+            if not exit_reason and dur < max_dur_short and h > avg_p * (1.0 + short_tp_pct):
+                exit_price = c
+                exit_reason = "S26 단기청산"
+
+            # 4) S26 960익절
+            if not exit_reason and co960_v[i] and c > avg_p:
+                exit_price = c
+                exit_reason = "S26 960익절"
+
+            # 5) 손절 -4.0%
+            if not exit_reason and c <= avg_p * (1.0 - sl_pct):
+                exit_price = c
+                exit_reason = f"S26 손절(-{sl_pct * 100:.1f}%)"
+
+            # 6) S26 시간청산
+            if not exit_reason and dur > max_dur_time and c > avg_p:
+                exit_price = c
+                exit_reason = "S26 시간청산"
+
+            if exit_reason:
+                sig_arr[i] = -1
+                reason_arr[i] = exit_reason
+                exec_price_arr[i] = exit_price
+                in_pos = False
+                avg_p = 0.0
+                entry_idx = -1
+            else:
+                sig_arr[i] = 1
+            continue
+
+        # ─── ③ 최종 진입 ───
+        if (is_gap_up
+                and s26_bull_cout > min_bear_count
+                and co10_v[i]):
+            in_pos = True
+            avg_p = c
+            entry_idx = i
+            sig_arr[i] = 1
+            reason_arr[i] = "S26진입"
+            exec_price_arr[i] = c
+            is_gap_up = False
+            s26_bull_cout = 0
+        else:
+            sig_arr[i] = -1
+
+    df["signal"] = sig_arr
+    df["position"] = df["signal"].diff().fillna(0)
+    df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
+    return df

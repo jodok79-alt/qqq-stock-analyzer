@@ -14,6 +14,7 @@ from strategy import (
     soxl_s19_surge_strategy,
     soxl_s23_drop_rebound_strategy,
     soxl_s24_trend_rebound_strategy,
+    soxl_s26_gap_breakout_strategy,
     run_backtest,
 )
 
@@ -86,6 +87,7 @@ with st.sidebar:
             "SOXL S19 MA1920 급등·수렴 (스윙)",
             "SOXL S23 저점 이탈 반등 (스윙)",
             "SOXL S24 상승 추세 저점 갱신 반등 (스윙)",
+            "SOXL S26 갱상승 후 돌파 (스윙)",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
@@ -183,12 +185,24 @@ with st.sidebar:
             s24_rebound = st.number_input("S24 반등 평 확인 (%)", value=get_param("S24_rebound", 1.0), key="S24_rebound", min_value=0.1, max_value=5.0, step=0.5) / 100
             s24_max_dur_5pct = st.number_input("S24 5% 조건부 최대 봉수", value=get_param("S24_max_dur_5pct", 50), key="S24_max_dur_5pct", min_value=10, max_value=100, step=5)
             s24_max_dur_3pct = st.number_input("S24 3% 조건부 최대 봉수", value=get_param("S24_max_dur_3pct", 30), key="S24_max_dur_3pct", min_value=10, max_value=100, step=5)
+    # S26 파라미터
+    if strategy_choice == "SOXL S26 갱상승 후 돌파 (스윙)":
+        with st.expander("🛠️ S26 갱상승 후 돌파 파라미터", expanded=False):
+            s26_gap = st.number_input("S26 갱상승 비율 (%)", value=get_param("S26_gap", 4.0), key="S26_gap", min_value=1.0, max_value=10.0, step=0.5) / 100
+            s26_sl = st.number_input("S26 손절 (%)", value=get_param("S26_sl", 4.0), key="S26_sl", min_value=1.0, max_value=10.0, step=0.5) / 100
+            s26_tp_small = st.number_input("S26 일반 목표가 (%)", value=get_param("S26_tp_small", 2.5), key="S26_tp_small", min_value=1.0, max_value=5.0, step=0.5) / 100
+            s26_tp_aligned = st.number_input("S26 정배열 목표가 (%)", value=get_param("S26_tp_aligned", 10.0), key="S26_tp_aligned", min_value=5.0, max_value=20.0, step=1.0) / 100
+            s26_short_tp = st.number_input("S26 단기 청산 (%)", value=get_param("S26_short_tp", 2.0), key="S26_short_tp", min_value=1.0, max_value=5.0, step=0.5) / 100
+            s26_max_dur_time = st.number_input("S26 시간청산 봉수", value=get_param("S26_max_dur_time", 150), key="S26_max_dur_time", min_value=50, max_value=300, step=10)
+            s26_max_dur_short = st.number_input("S26 단기청산 범위 (봉)", value=get_param("S26_max_dur_short", 20), key="S26_max_dur_short", min_value=5, max_value=50, step=5)
     else:
-        s24_tp = get_param("S24_tp", 0.25)
-        s24_sl = get_param("S24_sl", 0.15)
-        s24_rebound = get_param("S24_rebound", 0.01)
-        s24_max_dur_5pct = get_param("S24_max_dur_5pct", 50)
-        s24_max_dur_3pct = get_param("S24_max_dur_3pct", 30)
+        s26_gap = get_param("S26_gap", 0.04)
+        s26_sl = get_param("S26_sl", 0.04)
+        s26_tp_small = get_param("S26_tp_small", 0.025)
+        s26_tp_aligned = get_param("S26_tp_aligned", 0.10)
+        s26_short_tp = get_param("S26_short_tp", 0.02)
+        s26_max_dur_time = get_param("S26_max_dur_time", 150)
+        s26_max_dur_short = get_param("S26_max_dur_short", 20)
 
     # 파라미터 저장/불러오기
     st.divider()
@@ -251,6 +265,16 @@ with st.sidebar:
                     "max_dur_5pct": int(s24_max_dur_5pct),
                     "max_dur_3pct": int(s24_max_dur_3pct),
                 }
+            elif strategy_choice == "SOXL S26 갱상승 후 돌파 (스윙)":
+                params_to_save["S26"] = {
+                    "gap": round(s26_gap, 4),
+                    "sl": round(s26_sl, 4),
+                    "tp_small": round(s26_tp_small, 4),
+                    "tp_aligned": round(s26_tp_aligned, 4),
+                    "short_tp": round(s26_short_tp, 4),
+                    "max_dur_time": int(s26_max_dur_time),
+                    "max_dur_short": int(s26_max_dur_short),
+                }
 
             saved = load_params()
             saved.update(params_to_save)
@@ -272,7 +296,7 @@ with st.sidebar:
     with col_reset:
         if st.button("🔄 초기화", use_container_width=True):
             for key in list(st.session_state.keys()):
-                if key.startswith(("S1_", "S2_", "S3_", "S5_", "S19_", "S23_", "S24_")):
+                if key.startswith(("S1_", "S2_", "S3_", "S5_", "S19_", "S23_", "S24_", "S26_")):
                     del st.session_state[key]
             if os.path.exists(PARAMS_FILE):
                 os.remove(PARAMS_FILE)
@@ -430,6 +454,16 @@ with tab2:
             rebound_pct=s24_rebound,
             max_dur_for_5pct=s24_max_dur_5pct,
             max_dur_for_3pct=s24_max_dur_3pct,
+        ),
+        "SOXL S26 갱상승 후 돌파 (스윙)": lambda d: soxl_s26_gap_breakout_strategy(
+            d,
+            gap_pct=s26_gap,
+            sl_pct=s26_sl,
+            tp_small_pct=s26_tp_small,
+            tp_aligned_pct=s26_tp_aligned,
+            short_tp_pct=s26_short_tp,
+            max_dur_time=s26_max_dur_time,
+            max_dur_short=s26_max_dur_short,
         ),
     }
 
@@ -601,6 +635,21 @@ with tab2:
                 "S24 5%익절: 50봉 이내 & high > 진입가 * 1.05",
                 "S24cross: close > MA480 상향 도람 & slope_1920 < -0.05",
                 "S24 3%익절: 30봉 이내 & high > 진입가 * 1.03 & RSI_MA > 50"
+            ]
+        },
+        "SOXL S26 갱상승 후 돌파 (스윙)": {
+            "진입": [
+                "① 갱상승: 직전봉 고가*1.04 < 저가 & close < MA1920*1.30",
+                "② 눈림: 갱상승 후 음봉 5봉 이상 누적",
+                "③ 최종: 눈림 이탈 안한 MA10 상향 도람"
+            ],
+            "청산": [
+                "S26 청산(10%): 6이평 정배열 시 +10% 지정가",
+                "S26 청산(2.5%): 비정배열 시 +2.5% 지정가",
+                "S26 단기청산: 20봉 이내 & high > 진입가 * 1.02",
+                "S26 960익절: close > MA960 상향 도람 & close > 진입가",
+                "S26 손절(-4.0%): close <= 진입가 * 0.96",
+                "S26 시간청산: 150봉 초과 & close > 진입가"
             ]
         }
     }
