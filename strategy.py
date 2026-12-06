@@ -22,81 +22,6 @@ class BacktestResult:
 
 
 
-def ma_crossover_strategy(df: pd.DataFrame, fast: int = 20, slow: int = 50) -> pd.DataFrame:
-    """이동평균선 교차 전략 (Golden Cross / Death Cross)"""
-    df = df.copy()
-    ma_fast = df[f"MA{fast}"] if f"MA{fast}" in df.columns else df["close"].rolling(window=fast, min_periods=fast).mean()
-    ma_slow = df[f"MA{slow}"] if f"MA{slow}" in df.columns else df["close"].rolling(window=slow, min_periods=slow).mean()
-    df["signal"] = 0
-    df.loc[ma_fast > ma_slow, "signal"] = 1
-    df.loc[ma_fast < ma_slow, "signal"] = -1
-    df["position"] = df["signal"].diff().fillna(0)
-    return df
-
-
-
-
-def rsi_strategy(df: pd.DataFrame, period: int = 14, overbought: float = 70, oversold: float = 30) -> pd.DataFrame:
-    """RSI 반등 전략 (과매도 진입 후 과매수까지 포지션 유지)"""
-    df = df.copy()
-    if "RSI" in df.columns and period == 14:
-        rsi = df["RSI"]
-    else:
-        delta = df["close"].diff()
-        gain = delta.clip(lower=0.0)
-        loss = (-delta).clip(lower=0.0)
-        avg_gain = gain.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
-        avg_loss = loss.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
-        rs = avg_gain / avg_loss.replace(0, np.nan)
-        rsi = 100 - (100 / (1 + rs))
-    df["signal"] = 0
-    df.loc[rsi < oversold, "signal"] = 1
-    df.loc[rsi > overbought, "signal"] = -1
-    df["signal"] = df["signal"].replace(0, np.nan).ffill().fillna(-1)
-    df["position"] = df["signal"].diff().fillna(0)
-    return df
-
-
-
-
-def bollinger_reversal_strategy(df: pd.DataFrame, period: int = 20, std_dev: float = 2.0) -> pd.DataFrame:
-    """볼린저 밴드 평균 반등 전략 (하단 이탈 매수, 상단 돌파 매도까지 유지)"""
-    df = df.copy()
-    if "BB_Upper" in df.columns and "BB_Lower" in df.columns and period == 20 and std_dev == 2.0:
-        bb_upper = df["BB_Upper"]
-        bb_lower = df["BB_Lower"]
-    else:
-        ma = df["close"].rolling(window=period, min_periods=period).mean()
-        std = df["close"].rolling(window=period, min_periods=period).std(ddof=0)
-        bb_upper = ma + (std * std_dev)
-        bb_lower = ma - (std * std_dev)
-    df["signal"] = 0
-    df.loc[df["close"] < bb_lower, "signal"] = 1
-    df.loc[df["close"] > bb_upper, "signal"] = -1
-    df["signal"] = df["signal"].replace(0, np.nan).ffill().fillna(-1)
-    df["position"] = df["signal"].diff().fillna(0)
-    return df
-
-
-
-
-def macd_strategy(df: pd.DataFrame, fast: int = 12, slow: int = 26, signal: int = 9) -> pd.DataFrame:
-    """MACD 골든/데드 크로스 전략"""
-    df = df.copy()
-    if "MACD" in df.columns and "MACD_Signal" in df.columns and (fast, slow, signal) == (12, 26, 9):
-        macd_line = df["MACD"]
-        sig_line = df["MACD_Signal"]
-    else:
-        ema_fast = df["close"].ewm(span=fast, adjust=False).mean()
-        ema_slow = df["close"].ewm(span=slow, adjust=False).mean()
-        macd_line = ema_fast - ema_slow
-        sig_line = macd_line.ewm(span=signal, adjust=False).mean()
-    df["signal"] = 0
-    df.loc[macd_line > sig_line, "signal"] = 1
-    df.loc[macd_line < sig_line, "signal"] = -1
-    df["position"] = df["signal"].diff().fillna(0)
-    return df
-
 
 
 
@@ -305,36 +230,4 @@ def run_backtest(
 
 
 
-def buy_and_hold_backtest(df: pd.DataFrame, initial_capital: float = 100000.0) -> BacktestResult:
-    """바이앤홀드(Buy & Hold) 전략의 백테스팅 결과를 반환합니다."""
-    result = BacktestResult()
-    df = df.copy().reset_index(drop=True)
-    if df.empty:
-        result.equity_curve = pd.Series(dtype=float)
-        return result
 
-
-    df["returns"] = df["close"].pct_change().fillna(0)
-    result.equity_curve = initial_capital * (1 + df["returns"]).cumprod()
-
-
-    final_value = result.equity_curve.iloc[-1]
-    result.total_return = (final_value / initial_capital - 1) * 100
-
-
-    years = _calc_years(df)
-    result.annual_return = ((final_value / initial_capital) ** (1 / years) - 1) * 100
-
-
-    bars_per_year = len(df) / years
-    ret = df["returns"].dropna()
-    if ret.std() > 0:
-        result.sharpe_ratio = (ret.mean() / ret.std()) * np.sqrt(bars_per_year)
-
-
-    cummax = result.equity_curve.cummax()
-    result.max_drawdown = ((result.equity_curve - cummax) / cummax).min() * 100
-    result.num_trades = 1
-
-
-    return result
