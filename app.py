@@ -74,11 +74,6 @@ with st.sidebar:
     st.subheader("필터")
     use_date_filter = st.checkbox("날짜 범위 필터링", value=False)
 
-    st.subheader("기술적 지표")
-    show_ma = st.checkbox("이동평균선 (MA)", value=True)
-    show_bollinger = st.checkbox("볼린저 밴드", value=True)
-    show_rsi = st.checkbox("RSI", value=True)
-    show_macd = st.checkbox("MACD", value=True)
 
     st.subheader("백테스팅 전략")
     strategy_choice = st.selectbox(
@@ -330,7 +325,7 @@ if df.empty:
     st.warning("선택한 날짜 범위에 데이터가 없습니다. 날짜 범위를 다시 설정해 주세요.")
     st.stop()
 
-tab1, tab2, tab3 = st.tabs(["📉 주가 차트", "📊 기술적 분석", "💰 백테스팅 & 전략"])
+tab1, tab2 = st.tabs(["📉 주가 차트", "💰 백테스팅 & 전략"])
 
 # 탭 1: 주가 차트
 with tab1:
@@ -367,16 +362,6 @@ with tab1:
         )
     )
 
-    if show_ma:
-        fig.add_trace(go.Scatter(x=plot_df["ts_event"], y=plot_df["MA50"], mode="lines", name="MA50", line=dict(color="blue", width=1)))
-        fig.add_trace(go.Scatter(x=plot_df["ts_event"], y=plot_df["MA240"], mode="lines", name="MA240", line=dict(color="orange", width=1.2)))
-        fig.add_trace(go.Scatter(x=plot_df["ts_event"], y=plot_df["MA480"], mode="lines", name="MA480", line=dict(color="red", width=1.2)))
-
-    if show_bollinger:
-        fig.add_trace(go.Scatter(x=plot_df["ts_event"], y=plot_df["BB_Upper"], mode="lines", name="BB Upper", line=dict(color="rgba(0,128,0,0.5)", width=1)))
-        fig.add_trace(go.Scatter(x=plot_df["ts_event"], y=plot_df["BB_Lower"], mode="lines", name="BB Lower", line=dict(color="rgba(0,128,0,0.5)", width=1), fill="tonexty", fillcolor="rgba(0,128,0,0.05)"))
-
-    fig.update_layout(
         title=f"{symbol_name} 캔들스틱 차트",
         xaxis_title="시간",
         yaxis_title="가격 ($)",
@@ -387,48 +372,8 @@ with tab1:
     apply_korean_font(fig)
     st.plotly_chart(fig, use_container_width=True)
 
-# 탭 2: 기술적 분석
-with tab2:
-    st.subheader("기술적 지표 분석")
-    ind_df = df.tail(2000) if len(df) > 5000 else df
-
-    if show_rsi:
-        fig_rsi = go.Figure()
-        fig_rsi.add_trace(go.Scatter(x=ind_df["ts_event"], y=ind_df["RSI"], mode="lines", name="RSI", line=dict(color="blue", width=1)))
-        fig_rsi.add_hline(y=70, line_dash="dash", line_color="red", annotation_text="과매수 (70)")
-        fig_rsi.add_hline(y=30, line_dash="dash", line_color="green", annotation_text="과매도 (30)")
-        fig_rsi.update_layout(title="RSI (Relative Strength Index)", xaxis_title="시간", yaxis_title="RSI", height=300, template="plotly_white")
-        apply_korean_font(fig_rsi)
-        st.plotly_chart(fig_rsi, use_container_width=True)
-
-    if show_macd:
-        fig_macd = go.Figure()
-        fig_macd.add_trace(go.Scatter(x=ind_df["ts_event"], y=ind_df["MACD"], mode="lines", name="MACD", line=dict(color="blue", width=1)))
-        fig_macd.add_trace(go.Scatter(x=ind_df["ts_event"], y=ind_df["MACD_Signal"], mode="lines", name="Signal", line=dict(color="red", width=1)))
-        colors = ["green" if val >= 0 else "red" for val in ind_df["MACD_Hist"].fillna(0)]
-        fig_macd.add_trace(go.Bar(x=ind_df["ts_event"], y=ind_df["MACD_Hist"], name="Histogram", marker_color=colors))
-        fig_macd.update_layout(title="MACD", xaxis_title="시간", yaxis_title="MACD", height=300, template="plotly_white")
-        apply_korean_font(fig_macd)
-        st.plotly_chart(fig_macd, use_container_width=True)
-
-    if show_bollinger:
-        fig_bb = go.Figure()
-        fig_bb.add_trace(go.Scatter(x=ind_df["ts_event"], y=ind_df["close"], mode="lines", name="Close", line=dict(color="black", width=1)))
-        fig_bb.add_trace(go.Scatter(x=ind_df["ts_event"], y=ind_df["BB_Upper"], mode="lines", name="Upper", line=dict(color="green", width=1)))
-        fig_bb.add_trace(go.Scatter(x=ind_df["ts_event"], y=ind_df["BB_Lower"], mode="lines", name="Lower", line=dict(color="green", width=1), fill="tonexty", fillcolor="rgba(0,128,0,0.05)"))
-        fig_bb.add_trace(go.Scatter(x=ind_df["ts_event"], y=ind_df["BB_Middle"], mode="lines", name="Middle", line=dict(color="orange", width=1)))
-        fig_bb.update_layout(title="Bollinger Bands", xaxis_title="시간", yaxis_title="가격 ($)", height=350, template="plotly_white")
-        apply_korean_font(fig_bb)
-        st.plotly_chart(fig_bb, use_container_width=True)
-
-    fig_vol = go.Figure()
-    fig_vol.add_trace(go.Bar(x=ind_df["ts_event"], y=ind_df["volume"], name="거래량", marker_color="steelblue"))
-    fig_vol.update_layout(title="거래량", xaxis_title="시간", yaxis_title="Volume", height=250, template="plotly_white")
-    apply_korean_font(fig_vol)
-    st.plotly_chart(fig_vol, use_container_width=True)
-
 # 탭 3: 백테스팅 & 전략
-with tab3:
+with tab2:
     st.subheader("매매 전략 백테스팅 결과")
 
     strategies = {
