@@ -173,6 +173,38 @@ def add_soxl_strategy_indicators(df: pd.DataFrame, copy: bool = True) -> pd.Data
     ma_min2 = pd.concat([df["MA240"], df["MA480"], df["MA960"]], axis=1).min(axis=1)
     df["Is_MA_Conv2"] = (ma_max2 - ma_min2) / df["MA480"].replace(0, np.nan) <= 0.15
 
+    # S23: MA480 상향 도람, 3연속 양봉, 하락 반전 패턴
+    df["CO_Close_MA480"] = (c > df["MA480"]) & (c.shift(1) <= df["MA480"].shift(1))
+    df["Is_Three_Bulls"] = (c > o) & (c.shift(1) > o.shift(1)) & (c.shift(2) > o.shift(2))
+    df["Is_Prev_Bulls"] = c.shift(2) > o.shift(2)
+    df["Is_Last_Bulls"] = c.shift(1) > o.shift(1)
+    is_bear = o > c
+    is_prev_bear = o.shift(1) > c.shift(1)
+    df["Is_Down_Turn2"] = (
+        is_bear
+        & is_prev_bear
+        & (c.shift(1) <= o)
+        & (o.shift(1) > c)
+        & (o > c * 1.003)
+    )
+
+    # S23: 최근 30개 피벗로우 최저점
+    pv_low_vals = df["PvLow_Point"].values
+    n = len(df)
+    lowest_pvlow_30 = np.full(n, np.nan)
+    recent = []
+    for i in range(n):
+        if not np.isnan(pv_low_vals[i]):
+            recent.append(float(pv_low_vals[i]))
+            if len(recent) > 30:
+                recent.pop(0)
+        if len(recent) > 0:
+            lowest_pvlow_30[i] = min(recent)
+    df["Lowest_PvLow_30"] = lowest_pvlow_30
+
+    # S23: RSI_MA (RSI 14봉 이동평균)
+    df["RSI_MA"] = df["RSI"].rolling(window=14, min_periods=14).mean()
+
     return df
 
 

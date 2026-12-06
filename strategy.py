@@ -795,6 +795,142 @@ def soxl_s19_surge_strategy(
     return df
 
 
+def soxl_s23_drop_rebound_strategy(
+    df: pd.DataFrame,
+    tp_pct: float = 0.035,
+    sl_pct: float = 0.03,
+    rebound_pct: float = 0.005,
+    max_dur_for_3pct: int = 30,
+) -> pd.DataFrame:
+    """
+    SOXL S23 저점 이탈 반등 전략
+    - 진입: 저점 이탈 후 3연속 양봉 + low[2] * 1.005 반등
+    - 청산: TP +3.5% / SL -3.0% / 패턴 / MA480 cross / 조건부 3%
+    """
+    df = df.copy()
+    req_cols = ["Lowest_PvLow_30", "Is_Three_Bulls", "CO_Close_MA480",
+                "Is_Prev_Bulls", "Is_Last_Bulls", "Is_Down_Turn2",
+                "Slope_1920", "RSI_MA"]
+    if any(c not in df.columns for c in req_cols):
+        from indicators import add_soxl_strategy_indicators
+        df = add_soxl_strategy_indicators(df, copy=False)
+
+    o_v = df["open"].values
+    h_v = df["high"].values
+    l_v = df["low"].values
+    c_v = df["close"].values
+    ma1920_v = df["MA1920"].values
+    slp1920_v = df["Slope_1920"].values
+    rsi_ma_v = df["RSI_MA"].values
+    co480_v = df["CO_Close_MA480"].values.astype(bool)
+    three_b_v = df["Is_Three_Bulls"].values.astype(bool)
+    pb_v = df["Is_Prev_Bulls"].values.astype(bool)
+    lb_v = df["Is_Last_Bulls"].values.astype(bool)
+    dt2_v = df["Is_Down_Turn2"].values.astype(bool)
+    lp30_v = df["Lowest_PvLow_30"].values
+    pv_low_pt_v = df["PvLow_Point"].values
+
+    n = len(df)
+    sig_arr = np.full(n, -1, dtype=int)
+    reason_arr = np.full(n, "", dtype=object)
+    exec_price_arr = np.full(n, np.nan, dtype=float)
+
+    # 저점 이탈 상태 관리
+    is_drop_on = False
+    lowest_pvLow_count = 0
+
+    in_pos = False
+    avg_p = 0.0
+    entry_idx = -1
+
+    for i in range(n):
+        c = c_v[i]
+        o = o_v[i]
+        h = h_v[i]
+        l = l_v[i]
+
+        # 피벗로우 카운트
+        if not np.isnan(pv_low_pt_v[i]):
+            lowest_pvLow_count += 1
+
+        lp30 = lp30_v[i]
+        # 저점 이탈 활성화
+        if (not np.isnan(ma1920_v[i]) and not np.isnan(lp30)
+                and c < ma1920_v[i] and l < lp30
+                and lowest_pvLow_count > 5 and lp30 < 999.0):
+            is_drop_on = True
+            lowest_pvLow_count = 0
+        # 저점 이탈 해제
+        if not np.isnan(ma1920_v[i]) and c > ma1920_v[i]:
+            is_drop_on = False
+
+        if in_pos and i > entry_idx:
+            dur = i - entry_idx
+            exit_price = np.nan
+            exit_reason = ""
+
+            # 1) 목표 익절 +3.5% - 장중 즉시
+            if dur >= 1:
+                lp = avg_p * (1.0 + tp_pct)
+                if o >= lp:
+                    exit_price = o
+                    exit_reason = f"TP(+{tp_pct * 100:.1f}%)"
+                elif h >= lp:
+                    exit_price = lp
+                    exit_reason = f"TP(+{tp_pct * 100:.1f}%)"
+
+            # 2) 손절 -3.0% - 봉 마감
+            if not exit_reason and c <= avg_p * (1.0 - sl_pct):
+                exit_price = c
+                exit_reason = f"손절(-{sl_pct * 100:.1f}%)"
+
+            # 3) 반전 패턴 청산 S23익절 - 봉 마감
+            if not exit_reason and pb_v[i] and lb_v[i] and dt2_v[i]:
+                exit_price = c
+                exit_reason = "S23익절"
+
+            # 4) MA480 상향도람 + 기울기 < -0.05 - 봉 마감
+            if not exit_reason and co480_v[i] and not np.isnan(slp1920_v[i]) and slp1920_v[i] < -0.05:
+                exit_price = c
+                exit_reason = "S23cross"
+
+            # 5) 단기 조건부 3% 익절 - 봉 마감
+            if not exit_reason and dur < max_dur_for_3pct:
+                if h > avg_p * 1.03 and not np.isnan(rsi_ma_v[i]) and rsi_ma_v[i] > 50.0:
+                    exit_price = c
+                    exit_reason = "S23 3%익절"
+
+            if exit_reason:
+                sig_arr[i] = -1
+                reason_arr[i] = exit_reason
+                exec_price_arr[i] = exit_price
+                in_pos = False
+                avg_p = 0.0
+                entry_idx = -1
+            else:
+                sig_arr[i] = 1
+            continue
+
+        # --- 진입 ---
+        if (i >= 2 and is_drop_on and three_b_v[i]
+                and c > l_v[i - 2] * (1.0 + rebound_pct)):
+            in_pos = True
+            avg_p = c
+            entry_idx = i
+            sig_arr[i] = 1
+            reason_arr[i] = "S23진입"
+            exec_price_arr[i] = c
+            is_drop_on = False
+        else:
+            sig_arr[i] = -1
+
+    df["signal"] = sig_arr
+    df["position"] = df["signal"].diff().fillna(0)
+    df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
+    return df
+
+
 def _calc_years(df: pd.DataFrame) -> float:
     """ts_event 기준으로 실제 경과 연수를 정확히 계산합니다."""
     if "ts_event" in df.columns and len(df) > 1:

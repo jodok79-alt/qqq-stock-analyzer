@@ -12,6 +12,7 @@ from strategy import (
     soxl_s5_macd_reversal_strategy,
     soxl_s8_pivot_low_strategy,
     soxl_s19_surge_strategy,
+    soxl_s23_drop_rebound_strategy,
     run_backtest,
 )
 
@@ -69,6 +70,7 @@ with st.sidebar:
             "SOXL S5 MACD 급락 반등 (스윙)",
             "SOXL S8 피벗로우 상승 (스윙)",
             "SOXL S19 MA1920 급등·수렴 (스윙)",
+            "SOXL S23 저점 이탈 반등 (스윙)",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
@@ -140,6 +142,16 @@ with st.sidebar:
             s19_short_dur = st.number_input("S19 단기/장기 구분 봉수", value=10, min_value=5, max_value=30, step=1)
     else:
         s19_tp_short, s19_tp_long, s19_sl, s19_short_dur = 0.015, 0.12, 0.03, 10
+
+    # S23 파라미터
+    if strategy_choice == "SOXL S23 저점 이탈 반등 (스윙)":
+        with st.expander("🛠️ S23 저점 이탈 반등 파라미터", expanded=False):
+            s23_tp = st.number_input("S23 목표 익절 (%)", value=3.5, min_value=1.0, max_value=10.0, step=0.5) / 100
+            s23_sl = st.number_input("S23 손절 (%)", value=3.0, min_value=1.0, max_value=10.0, step=0.5) / 100
+            s23_rebound = st.number_input("S23 반등 평 확인 (%)", value=0.5, min_value=0.1, max_value=2.0, step=0.1) / 100
+            s23_max_dur_3pct = st.number_input("S23 3% 조건부 최대 봉수", value=30, min_value=10, max_value=100, step=5)
+    else:
+        s23_tp, s23_sl, s23_rebound, s23_max_dur_3pct = 0.035, 0.03, 0.005, 30
 
 def load_and_prepare_data(path: str):
     """CSV를 로드하고 전체 구간에 대해 지표를 사전 계산하여 워밍업 손실을 방지합니다."""
@@ -335,6 +347,13 @@ with tab3:
             sl_pct=s19_sl,
             short_dur=s19_short_dur,
         ),
+        "SOXL S23 저점 이탈 반등 (스윙)": lambda d: soxl_s23_drop_rebound_strategy(
+            d,
+            tp_pct=s23_tp,
+            sl_pct=s23_sl,
+            rebound_pct=s23_rebound,
+            max_dur_for_3pct=s23_max_dur_3pct,
+        ),
     }
 
     strat_fn = strategies[strategy_choice]
@@ -496,6 +515,20 @@ with tab3:
                 "손절: -3.0% (봉 마감 기준)",
                 "S19익절: 연속 양봉 + 하락 반전 캔들",
                 "급락: 시가 < 직전 봉 종가 * 0.96 (-4% 갱 하락)"
+            ]
+        },
+        "SOXL S23 저점 이탈 반등 (스윙)": {
+            "진입": [
+                "저점 이탈 상태 ON: close < MA1920 & low < 최근 30개 pvLow 최저",
+                "3연속 양봉 (close > open 3봉 연속)",
+                "반등 평 확인: close > low[2] * 1.005 (+0.5%)"
+            ],
+            "청산": [
+                "TP(+3.5%): 진입가 * 1.035 도람 시 장중 즉시",
+                "손절(-3.0%): close <= 진입가 * 0.97",
+                "S23익절: 2봉 전 양봉 + 1봉 전 양봉 + 하락 반전 패턴",
+                "S23cross: close > MA480 상향 도람 & slope_1920 < -0.05",
+                "S23 3%익절: 30봉 이내 & high > 진입가 * 1.03 & RSI_MA > 50"
             ]
         }
     }
