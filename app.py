@@ -3,6 +3,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import plotly.io as pio
 import os
+import json
 
 from indicators import add_all_indicators
 from strategy import (
@@ -10,13 +11,31 @@ from strategy import (
     soxl_s2_rsi_strategy,
     soxl_s3_trend_strategy,
     soxl_s5_macd_reversal_strategy,
-    soxl_s8_pivot_low_strategy,
     soxl_s19_surge_strategy,
     soxl_s23_drop_rebound_strategy,
     run_backtest,
 )
 
 pio.templates.default = "plotly_white"
+
+PARAMS_FILE = "strategy_params.json"
+
+
+def load_params():
+    if os.path.exists(PARAMS_FILE):
+        with open(PARAMS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+
+def save_params_to_file(params):
+    with open(PARAMS_FILE, "w", encoding="utf-8") as f:
+        json.dump(params, f, indent=2, ensure_ascii=False)
+
+
+def get_param(key: str, default):
+    """session_state에서 파라미터 값을 가져옵니다. 없으면 기본값을 사용합니다."""
+    return st.session_state.get(key, default)
 
 
 def apply_korean_font(fig):
@@ -68,7 +87,6 @@ with st.sidebar:
             "SOXL S2 RSI 과매도 (최적화)",
             "SOXL S3 상승 전환 (최적화)",
             "SOXL S5 MACD 급락 반등 (스윙)",
-            "SOXL S8 피벗로우 상승 (스윙)",
             "SOXL S19 MA1920 급등·수렴 (스윙)",
             "SOXL S23 저점 이탈 반등 (스윙)",
         ],
@@ -79,79 +97,167 @@ with st.sidebar:
     # S1 파라미터
     if strategy_choice == "SOXL S1 안정형 (Ver0.7)":
         with st.expander("🛠️ S1 안정형 파라미터", expanded=False):
-            s1_ma50_gap = st.number_input("MA50 이격 하락률 (%)", value=2.0, min_value=0.1, step=0.5) / 100
-            s1_ma240_gap = st.number_input("MA240 이격 하락률 (%)", value=6.0, min_value=0.5, step=1.0) / 100
-            s1_pvlow_reb = st.number_input("피벗저점 반등률 (%)", value=3.0, min_value=0.1, step=0.5) / 100
-            s1_tp_pct = st.number_input("S1 익절 (%)", value=15.0, min_value=1.0, step=1.0) / 100
-            s1_sl_pct = st.number_input("S1 손절 (%)", value=20.0, min_value=1.0, step=1.0) / 100
-            s1_req_p240 = st.checkbox("240익절 수익 구간 한정", value=True)
+            s1_ma50_gap = st.number_input("MA50 이격 하락률 (%)", value=get_param("S1_ma50_gap", 2.0), key="S1_ma50_gap", min_value=0.1, step=0.5) / 100
+            s1_ma240_gap = st.number_input("MA240 이격 하락률 (%)", value=get_param("S1_ma240_gap", 6.0), key="S1_ma240_gap", min_value=0.5, step=1.0) / 100
+            s1_pvlow_reb = st.number_input("피벗저점 반등률 (%)", value=get_param("S1_pvlow_reb", 3.0), key="S1_pvlow_reb", min_value=0.1, step=0.5) / 100
+            s1_tp_pct = st.number_input("S1 익절 (%)", value=get_param("S1_tp_pct", 15.0), key="S1_tp_pct", min_value=1.0, step=1.0) / 100
+            s1_sl_pct = st.number_input("S1 손절 (%)", value=get_param("S1_sl_pct", 20.0), key="S1_sl_pct", min_value=1.0, step=1.0) / 100
+            s1_req_p240 = st.checkbox("240익절 수익 구간 한정", value=get_param("S1_req_p240", True), key="S1_req_p240")
     else:
-        s1_ma50_gap, s1_ma240_gap, s1_pvlow_reb, s1_tp_pct, s1_sl_pct, s1_req_p240 = (
-            0.02, 0.06, 0.03, 0.15, 0.20, True
-        )
+        s1_ma50_gap = get_param("S1_ma50_gap", 0.02)
+        s1_ma240_gap = get_param("S1_ma240_gap", 0.06)
+        s1_pvlow_reb = get_param("S1_pvlow_reb", 0.03)
+        s1_tp_pct = get_param("S1_tp_pct", 0.15)
+        s1_sl_pct = get_param("S1_sl_pct", 0.20)
+        s1_req_p240 = get_param("S1_req_p240", True)
 
     # S2 파라미터
     if strategy_choice == "SOXL S2 RSI 과매도 (최적화)":
         with st.expander("🛠️ S2 RSI 과매도 파라미터", expanded=False):
-            s2_rsi_thresh = st.number_input("1단계 RSI 기준 (<)", value=11.0, min_value=5.0, max_value=30.0, step=1.0)
-            s2_tp_pct = st.number_input("S2 익절 (%)", value=5.0, min_value=1.0, step=1.0) / 100
-            s2_sl_pct = st.number_input("S2 손절 (%)", value=5.0, min_value=1.0, step=1.0) / 100
-            s2_1bar_stop = st.checkbox("1봉 즉시 손절 사용", value=True)
+            s2_rsi_thresh = st.number_input("1단계 RSI 기준 (<)", value=get_param("S2_rsi_thresh", 11.0), key="S2_rsi_thresh", min_value=5.0, max_value=30.0, step=1.0)
+            s2_tp_pct = st.number_input("S2 익절 (%)", value=get_param("S2_tp_pct", 5.0), key="S2_tp_pct", min_value=1.0, step=1.0) / 100
+            s2_sl_pct = st.number_input("S2 손절 (%)", value=get_param("S2_sl_pct", 5.0), key="S2_sl_pct", min_value=1.0, step=1.0) / 100
+            s2_1bar_stop = st.checkbox("1봉 즉시 손절 사용", value=get_param("S2_1bar_stop", True), key="S2_1bar_stop")
     else:
-        s2_rsi_thresh, s2_tp_pct, s2_sl_pct, s2_1bar_stop = 11.0, 0.05, 0.05, True
+        s2_rsi_thresh = get_param("S2_rsi_thresh", 11.0)
+        s2_tp_pct = get_param("S2_tp_pct", 0.05)
+        s2_sl_pct = get_param("S2_sl_pct", 0.05)
+        s2_1bar_stop = get_param("S2_1bar_stop", True)
 
     # S3 파라미터
     if strategy_choice == "SOXL S3 상승 전환 (최적화)":
         with st.expander("🛠️ S3 상승 전환 파라미터", expanded=False):
-            s3_sl_pct = st.number_input("S3 무조건 손절 (%)", value=7.0, min_value=1.0, max_value=20.0, step=1.0) / 100
+            s3_sl_pct = st.number_input("S3 무조건 손절 (%)", value=get_param("S3_sl_pct", 7.0), key="S3_sl_pct", min_value=1.0, max_value=20.0, step=1.0) / 100
     else:
-        s3_sl_pct = 0.07
+        s3_sl_pct = get_param("S3_sl_pct", 0.07)
 
     # S5 파라미터
     if strategy_choice == "SOXL S5 MACD 급락 반등 (스윙)":
         with st.expander("🛠️ S5 MACD 급락 반등 파라미터", expanded=False):
-            s5_macd_thresh = st.number_input("MACD 급락 임계 (곱 / close <)", value=-0.02, min_value=-0.10, max_value=0.0, step=0.01, format="%.2f")
-            s5_stoch_d = st.number_input("Stoch D 과매도 기준 (≤)", value=35.0, min_value=10.0, max_value=50.0, step=5.0)
-            s5_pvlow_bars = st.number_input("피벗 로우 경과 봉수 (≤)", value=50, min_value=10, max_value=200, step=10)
-            s5_pvlow_drop = st.number_input("피벗 로우 대비 하락률 (%)", value=5.0, min_value=1.0, max_value=20.0, step=1.0) / 100
-            s5_tp = st.number_input("S5 목표가 익절 (%)", value=25.0, min_value=5.0, max_value=50.0, step=5.0) / 100
-            s5_sl = st.number_input("S5 손절 (%)", value=7.0, min_value=1.0, max_value=20.0, step=1.0) / 100
-            s5_protect = st.number_input("S5 수익반납 기준 (%)", value=10.0, min_value=3.0, max_value=20.0, step=1.0) / 100
-            s5_early = st.number_input("S5 단기손절 범위 (봉)", value=2, min_value=1, max_value=10, step=1)
+            s5_macd_thresh = st.number_input("MACD 급락 임계 (곱 / close <)", value=get_param("S5_macd_thresh", -0.02), key="S5_macd_thresh", min_value=-0.10, max_value=0.0, step=0.01, format="%.2f")
+            s5_stoch_d = st.number_input("Stoch D 과매도 기준 (≤)", value=get_param("S5_stoch_d", 35.0), key="S5_stoch_d", min_value=10.0, max_value=50.0, step=5.0)
+            s5_pvlow_bars = st.number_input("피벗 로우 경과 봉수 (≤)", value=get_param("S5_pvlow_bars", 50), key="S5_pvlow_bars", min_value=10, max_value=200, step=10)
+            s5_pvlow_drop = st.number_input("피벗 로우 대비 하락률 (%)", value=get_param("S5_pvlow_drop", 5.0), key="S5_pvlow_drop", min_value=1.0, max_value=20.0, step=1.0) / 100
+            s5_tp = st.number_input("S5 목표가 익절 (%)", value=get_param("S5_tp", 25.0), key="S5_tp", min_value=5.0, max_value=50.0, step=5.0) / 100
+            s5_sl = st.number_input("S5 손절 (%)", value=get_param("S5_sl", 7.0), key="S5_sl", min_value=1.0, max_value=20.0, step=1.0) / 100
+            s5_protect = st.number_input("S5 수익반납 기준 (%)", value=get_param("S5_protect", 10.0), key="S5_protect", min_value=3.0, max_value=20.0, step=1.0) / 100
+            s5_early = st.number_input("S5 단기손절 범위 (봉)", value=get_param("S5_early", 2), key="S5_early", min_value=1, max_value=10, step=1)
     else:
-        s5_macd_thresh, s5_stoch_d, s5_pvlow_bars, s5_pvlow_drop = -0.02, 35.0, 50, 0.05
-        s5_tp, s5_sl, s5_protect, s5_early = 0.25, 0.07, 0.10, 2
-
-    # S8 파라미터
-    if strategy_choice == "SOXL S8 피벗로우 상승 (스윙)":
-        with st.expander("🛠️ S8 피벗로우 파라미터", expanded=False):
-            s8_tp = st.number_input("S8 목표가 익절 (%)", value=30.0, min_value=5.0, max_value=50.0, step=5.0) / 100
-            s8_sl = st.number_input("S8 손절 (%)", value=15.0, min_value=5.0, max_value=30.0, step=5.0) / 100
-            s8_rsi_overbought = st.number_input("S8 RSI 과매수 기준", value=88.0, min_value=70.0, max_value=95.0, step=2.0)
-            s8_min_duration = st.number_input("S8 최소 기간손절 봉수", value=20, min_value=10, max_value=50, step=5)
-            s8_pvhigh_count = st.number_input("S8 피벗하이 카운트 기준", value=1, min_value=1, max_value=5, step=1)
-    else:
-        s8_tp, s8_sl, s8_rsi_overbought, s8_min_duration, s8_pvhigh_count = 0.30, 0.15, 88.0, 20, 1
+        s5_macd_thresh = get_param("S5_macd_thresh", -0.02)
+        s5_stoch_d = get_param("S5_stoch_d", 35.0)
+        s5_pvlow_bars = get_param("S5_pvlow_bars", 50)
+        s5_pvlow_drop = get_param("S5_pvlow_drop", 0.05)
+        s5_tp = get_param("S5_tp", 0.25)
+        s5_sl = get_param("S5_sl", 0.07)
+        s5_protect = get_param("S5_protect", 0.10)
+        s5_early = get_param("S5_early", 2)
 
     # S19 파라미터
     if strategy_choice == "SOXL S19 MA1920 급등·수렴 (스윙)":
         with st.expander("🛠️ S19 MA1920 급등·수렴 파라미터", expanded=False):
-            s19_tp_short = st.number_input("S19 단기 익절 (%)", value=1.5, min_value=0.5, max_value=5.0, step=0.5) / 100
-            s19_tp_long = st.number_input("S19 장기 익절 (%)", value=12.0, min_value=5.0, max_value=30.0, step=1.0) / 100
-            s19_sl = st.number_input("S19 손절 (%)", value=3.0, min_value=1.0, max_value=10.0, step=0.5) / 100
-            s19_short_dur = st.number_input("S19 단기/장기 구분 봉수", value=10, min_value=5, max_value=30, step=1)
+            s19_tp_short = st.number_input("S19 단기 익절 (%)", value=get_param("S19_tp_short", 1.5), key="S19_tp_short", min_value=0.5, max_value=5.0, step=0.5) / 100
+            s19_tp_long = st.number_input("S19 장기 익절 (%)", value=get_param("S19_tp_long", 12.0), key="S19_tp_long", min_value=5.0, max_value=30.0, step=1.0) / 100
+            s19_sl = st.number_input("S19 손절 (%)", value=get_param("S19_sl", 3.0), key="S19_sl", min_value=1.0, max_value=10.0, step=0.5) / 100
+            s19_short_dur = st.number_input("S19 단기/장기 구분 봉수", value=get_param("S19_short_dur", 10), key="S19_short_dur", min_value=5, max_value=30, step=1)
     else:
-        s19_tp_short, s19_tp_long, s19_sl, s19_short_dur = 0.015, 0.12, 0.03, 10
+        s19_tp_short = get_param("S19_tp_short", 0.015)
+        s19_tp_long = get_param("S19_tp_long", 0.12)
+        s19_sl = get_param("S19_sl", 0.03)
+        s19_short_dur = get_param("S19_short_dur", 10)
 
     # S23 파라미터
     if strategy_choice == "SOXL S23 저점 이탈 반등 (스윙)":
         with st.expander("🛠️ S23 저점 이탈 반등 파라미터", expanded=False):
-            s23_tp = st.number_input("S23 목표 익절 (%)", value=3.5, min_value=1.0, max_value=10.0, step=0.5) / 100
-            s23_sl = st.number_input("S23 손절 (%)", value=3.0, min_value=1.0, max_value=10.0, step=0.5) / 100
-            s23_rebound = st.number_input("S23 반등 평 확인 (%)", value=0.5, min_value=0.1, max_value=2.0, step=0.1) / 100
-            s23_max_dur_3pct = st.number_input("S23 3% 조건부 최대 봉수", value=30, min_value=10, max_value=100, step=5)
+            s23_tp = st.number_input("S23 목표 익절 (%)", value=get_param("S23_tp", 3.5), key="S23_tp", min_value=1.0, max_value=10.0, step=0.5) / 100
+            s23_sl = st.number_input("S23 손절 (%)", value=get_param("S23_sl", 3.0), key="S23_sl", min_value=1.0, max_value=10.0, step=0.5) / 100
+            s23_rebound = st.number_input("S23 반등 평 확인 (%)", value=get_param("S23_rebound", 0.5), key="S23_rebound", min_value=0.1, max_value=2.0, step=0.1) / 100
+            s23_max_dur_3pct = st.number_input("S23 3% 조건부 최대 봉수", value=get_param("S23_max_dur_3pct", 30), key="S23_max_dur_3pct", min_value=10, max_value=100, step=5)
     else:
-        s23_tp, s23_sl, s23_rebound, s23_max_dur_3pct = 0.035, 0.03, 0.005, 30
+        s23_tp = get_param("S23_tp", 0.035)
+        s23_sl = get_param("S23_sl", 0.03)
+        s23_rebound = get_param("S23_rebound", 0.005)
+        s23_max_dur_3pct = get_param("S23_max_dur_3pct", 30)
+
+    # 파라미터 저장/불러오기
+    st.divider()
+    st.subheader("파라미터 관리")
+    col_save, col_load, col_reset = st.columns(3)
+
+    with col_save:
+        if st.button("💾 저장", use_container_width=True):
+            params_to_save = {}
+            if strategy_choice == "SOXL S1 안정형 (Ver0.7)":
+                params_to_save["S1"] = {
+                    "ma50_gap": round(s1_ma50_gap, 4),
+                    "ma240_gap": round(s1_ma240_gap, 4),
+                    "pvlow_reb": round(s1_pvlow_reb, 4),
+                    "tp_pct": round(s1_tp_pct, 4),
+                    "sl_pct": round(s1_sl_pct, 4),
+                    "req_p240": bool(s1_req_p240),
+                }
+            elif strategy_choice == "SOXL S2 RSI 과매도 (최적화)":
+                params_to_save["S2"] = {
+                    "rsi_thresh": round(s2_rsi_thresh, 2),
+                    "tp_pct": round(s2_tp_pct, 4),
+                    "sl_pct": round(s2_sl_pct, 4),
+                    "1bar_stop": bool(s2_1bar_stop),
+                }
+            elif strategy_choice == "SOXL S3 상승 전환 (최적화)":
+                params_to_save["S3"] = {
+                    "sl_pct": round(s3_sl_pct, 4),
+                }
+            elif strategy_choice == "SOXL S5 MACD 급락 반등 (스윙)":
+                params_to_save["S5"] = {
+                    "macd_thresh": round(s5_macd_thresh, 4),
+                    "stoch_d": round(s5_stoch_d, 2),
+                    "pvlow_bars": int(s5_pvlow_bars),
+                    "pvlow_drop": round(s5_pvlow_drop, 4),
+                    "tp": round(s5_tp, 4),
+                    "sl": round(s5_sl, 4),
+                    "protect": round(s5_protect, 4),
+                    "early": int(s5_early),
+                }
+            elif strategy_choice == "SOXL S19 MA1920 급등·수렴 (스윙)":
+                params_to_save["S19"] = {
+                    "tp_short": round(s19_tp_short, 4),
+                    "tp_long": round(s19_tp_long, 4),
+                    "sl": round(s19_sl, 4),
+                    "short_dur": int(s19_short_dur),
+                }
+            elif strategy_choice == "SOXL S23 저점 이탈 반등 (스윙)":
+                params_to_save["S23"] = {
+                    "tp": round(s23_tp, 4),
+                    "sl": round(s23_sl, 4),
+                    "rebound": round(s23_rebound, 4),
+                    "max_dur_3pct": int(s23_max_dur_3pct),
+                }
+
+            saved = load_params()
+            saved.update(params_to_save)
+            save_params_to_file(saved)
+            st.success("파라미터가 저장되었습니다!")
+
+    with col_load:
+        if st.button("🔄 불러오기", use_container_width=True):
+            saved = load_params()
+            if not saved:
+                st.warning("저장된 파라미터가 없습니다.")
+            else:
+                for strat_key, vals in saved.items():
+                    for pkey, pval in vals.items():
+                        st.session_state[f"{strat_key}_{pkey}"] = pval
+                st.success("파라미터를 불러왔습니다! 적용을 위해 페이지가 새로고침됩니다.")
+                st.rerun()
+
+    with col_reset:
+        if st.button("🔄 초기화", use_container_width=True):
+            for key in list(st.session_state.keys()):
+                if key.startswith(("S1_", "S2_", "S3_", "S5_", "S19_", "S23_")):
+                    del st.session_state[key]
+            if os.path.exists(PARAMS_FILE):
+                os.remove(PARAMS_FILE)
+            st.success("파라미터가 초기화되었습니다! 적용을 위해 페이지가 새로고침됩니다.")
+            st.rerun()
 
 def load_and_prepare_data(path: str):
     """CSV를 로드하고 전체 구간에 대해 지표를 사전 계산하여 워밍업 손실을 방지합니다."""
@@ -332,14 +438,6 @@ with tab3:
             profit_protect_pct=s5_protect,
             early_stop_bars=s5_early,
         ),
-        "SOXL S8 피벗로우 상승 (스윙)": lambda d: soxl_s8_pivot_low_strategy(
-            d,
-            tp_pct=s8_tp,
-            sl_pct=s8_sl,
-            rsi_overbought=s8_rsi_overbought,
-            min_duration_period_sl=s8_min_duration,
-            pvhigh_count_thresh=s8_pvhigh_count,
-        ),
         "SOXL S19 MA1920 급등·수렴 (스윙)": lambda d: soxl_s19_surge_strategy(
             d,
             tp_short_pct=s19_tp_short,
@@ -479,25 +577,6 @@ with tab3:
                 "수익반납: +10% 이상 후 MA50 하향 도람",
                 "단기손절: 2봉 미만 고가 < 평단가",
                 "손절: -7%"
-            ]
-        },
-        "SOXL S8 피벗로우 상승 (스윙)": {
-            "진입": [
-                "30봉 피벗 로우 확정 (not na)",
-                "중장기 역배열 (MA240 < MA480 < MA960 < MA1920)",
-                "피벗 로우 상승 (> 직전 피벗 로우)",
-                "직전 피벗 로우 < MA1920[60] * 0.7",
-                "MA960 아래 & 직전 피벗 로우 * 1.05 이상",
-                "30봉 전 RSI < 30"
-            ],
-            "청산": [
-                "지정가 익절: +30%",
-                "S8익절: slope_1920 > 0 & high > MA1920 * 1.3",
-                "rsi익절: close > 평단가 & RSI > 88",
-                "960익절: high > MA960 * 0.995",
-                "손절: -15%",
-                "피벗하이: 직전대비 낮은 피벗하이 2회 이상",
-                "기간손절: 20봉 초과 후 close < MA240"
             ]
         },
         "SOXL S19 MA1920 급등·수렴 (스윙)": {
