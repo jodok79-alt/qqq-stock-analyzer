@@ -302,6 +302,12 @@ with tab3:
     strat_df = strat_fn(df)
     result = run_backtest(strat_df, initial_capital, commission)
 
+    # DEBUG: 거래 내역 출력
+    if strategy_choice.startswith("SOXL S5"):
+        with st.expander("🐛 DEBUG: S5 거래 내역"):
+            for t in result.trades:
+                st.write(f"{t['entry_time']} ~ {t['exit_time']} | {t['reason']} | {t['pnl_pct']:.2f}%")
+
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("총 수익률", f"{result.total_return:.2f}%")
     col2.metric("연간 수익률", f"{result.annual_return:.2f}%")
@@ -349,4 +355,7 @@ with tab3:
         st.info("선택한 기간 및 전략에서 거래 내역이 없습니다.")
 
 st.sidebar.markdown("---")
-st.sidebar.info(f"✅ 데이터: {symbol_name} 5분봉 OHLCV\n\n🚀 Streamlit 기반 시각화 & 백테스팅 대시보드")
+# 코드 버전 표시 (최신 수정 시간)
+import hashlib
+code_hash = hashlib.md5(open(__file__, 'rb').read()).hexdigest()[:8]
+st.sidebar.info(f"✅ 데이터: {symbol_name} 5분봉 OHLCV\n\n🛠️ 코드 버전: {code_hash}\n\n🚀 Streamlit 기반 시각화 & 백테스틁 대시보드")
