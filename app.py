@@ -99,8 +99,8 @@ with st.sidebar:
 
     if strategy_choice in ["SOXL 안정형 (Ver0.7 S1)", "모든 전략 비교"]:
         with st.expander("🛠️ SOXL 안정형 파라미터 설정", expanded=True):
-            s1_ma50_gap = st.number_input("MA50 이각 하락률 (%)", value=2.0, min_value=0.1, step=0.5) / 100
-            s1_ma240_gap = st.number_input("MA240 이각 하락률 (%)", value=6.0, min_value=0.5, step=1.0) / 100
+            s1_ma50_gap = st.number_input("MA50 이격 하락률 (%)", value=2.0, min_value=0.1, step=0.5) / 100
+            s1_ma240_gap = st.number_input("MA240 이격 하락률 (%)", value=6.0, min_value=0.5, step=1.0) / 100
             s1_pvlow_reb = st.number_input("피벗저점 반등률 (%)", value=3.0, min_value=0.1, step=0.5) / 100
             s1_tp_pct = st.number_input("S1 익절 (%)", value=15.0, min_value=1.0, step=1.0) / 100
             s1_sl_pct = st.number_input("S1 손절 (%)", value=20.0, min_value=1.0, step=1.0) / 100
@@ -162,11 +162,11 @@ if df.empty:
     st.stop()
 
 
-# 탑 구성
+# 탭 구성
 tab1, tab2, tab3 = st.tabs(["📉 주가 차트", "📊 기술적 분석", "💰 백테스팅 & 전략"])
 
 
-# 탑 1: 주가 차트
+# 탭 1: 주가 차트
 with tab1:
     st.subheader(f"{symbol_name} 캔들스틱 차트")
 
@@ -229,10 +229,10 @@ with tab1:
         template="plotly_white",
     )
     apply_korean_font(fig)
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
 
-# 탑 2: 기술적 분석
+# 탭 2: 기술적 분석
 with tab2:
     st.subheader("기술적 지표 분석")
     ind_df = df.tail(2000) if len(df) > 5000 else df
@@ -245,7 +245,7 @@ with tab2:
         fig_rsi.add_hline(y=30, line_dash="dash", line_color="green", annotation_text="과매도 (30)")
         fig_rsi.update_layout(title="RSI (Relative Strength Index)", xaxis_title="시간", yaxis_title="RSI", height=300, template="plotly_white")
         apply_korean_font(fig_rsi)
-        st.plotly_chart(fig_rsi, width='stretch')
+        st.plotly_chart(fig_rsi, use_container_width=True)
 
 
     if show_macd:
@@ -256,7 +256,7 @@ with tab2:
         fig_macd.add_trace(go.Bar(x=ind_df["ts_event"], y=ind_df["MACD_Hist"], name="Histogram", marker_color=colors))
         fig_macd.update_layout(title="MACD", xaxis_title="시간", yaxis_title="MACD", height=300, template="plotly_white")
         apply_korean_font(fig_macd)
-        st.plotly_chart(fig_macd, width='stretch')
+        st.plotly_chart(fig_macd, use_container_width=True)
 
 
     if show_bollinger:
@@ -267,17 +267,17 @@ with tab2:
         fig_bb.add_trace(go.Scatter(x=ind_df["ts_event"], y=ind_df["BB_Middle"], mode="lines", name="Middle", line=dict(color="orange", width=1)))
         fig_bb.update_layout(title="Bollinger Bands", xaxis_title="시간", yaxis_title="가격 ($)", height=350, template="plotly_white")
         apply_korean_font(fig_bb)
-        st.plotly_chart(fig_bb, width='stretch')
+        st.plotly_chart(fig_bb, use_container_width=True)
 
 
     fig_vol = go.Figure()
     fig_vol.add_trace(go.Bar(x=ind_df["ts_event"], y=ind_df["volume"], name="거래량", marker_color="steelblue"))
     fig_vol.update_layout(title="거래량", xaxis_title="시간", yaxis_title="Volume", height=250, template="plotly_white")
     apply_korean_font(fig_vol)
-    st.plotly_chart(fig_vol, width='stretch')
+    st.plotly_chart(fig_vol, use_container_width=True)
 
 
-# 탑 3: 백테스팅 & 전략
+# 탭 3: 백테스팅 & 전략
 with tab3:
     st.subheader("매매 전략 백테스팅 결과")
 
@@ -326,7 +326,7 @@ with tab3:
             })
 
 
-        st.dataframe(pd.DataFrame(summary_data), width='stretch')
+        st.dataframe(pd.DataFrame(summary_data), use_container_width=True)
 
 
         fig_eq = go.Figure()
@@ -342,9 +342,9 @@ with tab3:
                     line=dict(color=colors[i % len(colors)], width=1.8 if i == 0 else 1.3),
                 )
             )
-        fig_eq.update_layout(title="자본곱선 비교", xaxis_title="시간", yaxis_title="포트폴리오 가치 ($)", height=500, template="plotly_white")
+        fig_eq.update_layout(title="자본곡선 비교", xaxis_title="시간", yaxis_title="포트폴리오 가치 ($)", height=500, template="plotly_white")
         apply_korean_font(fig_eq)
-        st.plotly_chart(fig_eq, width='stretch')
+        st.plotly_chart(fig_eq, use_container_width=True)
 
 
         st.subheader("각 전략별 상세 거래 내역")
@@ -353,7 +353,7 @@ with tab3:
                 continue
             with st.expander(f"{name} 거래 내역 ({res.num_trades}건)"):
                 if res.trades:
-                    st.dataframe(pd.DataFrame(res.trades), width='stretch')
+                    st.dataframe(pd.DataFrame(res.trades), use_container_width=True)
                 else:
                     st.info("거래 내역이 없습니다.")
 
@@ -384,9 +384,9 @@ with tab3:
         fig_eq = go.Figure()
         fig_eq.add_trace(go.Scatter(x=df["ts_event"].iloc[::step], y=result.equity_curve.iloc[::step], mode="lines", name=strategy_choice, line=dict(color="blue", width=2)))
         fig_eq.add_trace(go.Scatter(x=df["ts_event"].iloc[::step], y=bh_result.equity_curve.iloc[::step], mode="lines", name="바이앤홀드", line=dict(color="gray", width=1.5, dash="dash")))
-        fig_eq.update_layout(title=f"{strategy_choice} vs 바이앤홀드 자본곱선", xaxis_title="시간", yaxis_title="포트폴리오 가치 ($)", height=450, template="plotly_white")
+        fig_eq.update_layout(title=f"{strategy_choice} vs 바이앤홀드 자본곡선", xaxis_title="시간", yaxis_title="포트폴리오 가치 ($)", height=450, template="plotly_white")
         apply_korean_font(fig_eq)
-        st.plotly_chart(fig_eq, width='stretch')
+        st.plotly_chart(fig_eq, use_container_width=True)
 
 
         # 매매 신호 차트 (대용량 데이터 대응을 위해 라인 차트 + 마커)
@@ -402,13 +402,13 @@ with tab3:
         fig_signal.add_trace(go.Scatter(x=sell_signals["ts_event"], y=sell_signals["high"] * 1.005, mode="markers", name="매도", marker=dict(color="red", size=11, symbol="triangle-down")))
         fig_signal.update_layout(title=f"{strategy_choice} 매매 신호", xaxis_title="시간", yaxis_title="가격 ($)", height=500, template="plotly_white")
         apply_korean_font(fig_signal)
-        st.plotly_chart(fig_signal, width='stretch')
+        st.plotly_chart(fig_signal, use_container_width=True)
 
 
         st.subheader("거래 내역")
         if result.trades:
             trades_df = pd.DataFrame(result.trades)
-            st.dataframe(trades_df, width='stretch')
+            st.dataframe(trades_df, use_container_width=True)
 
 
             fig_pnl = go.Figure()
@@ -416,7 +416,7 @@ with tab3:
             fig_pnl.add_trace(go.Bar(x=trades_df.index + 1, y=trades_df["pnl_pct"], marker_color=colors, name="PnL %"))
             fig_pnl.update_layout(title="거래당 수익률 (%)", xaxis_title="거래 번호", yaxis_title="PnL (%)", height=300, template="plotly_white")
             apply_korean_font(fig_pnl)
-            st.plotly_chart(fig_pnl, width='stretch')
+            st.plotly_chart(fig_pnl, use_container_width=True)
         else:
             st.info("선택한 기간 및 전략에서 거래 내역이 없습니다.")
 
