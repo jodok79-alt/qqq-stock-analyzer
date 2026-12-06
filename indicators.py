@@ -144,35 +144,6 @@ def add_soxl_strategy_indicators(df: pd.DataFrame, copy: bool = True) -> pd.Data
         pv_low_idx.append(last_idx)
     df["Last_PvLow_Idx"] = pv_low_idx
 
-    # S7: 정배열, 240선 기울기, 하락 반전 캔들, 피벗 하이
-    df["Is_Aligned_All"] = (
-        (df["MA50"] > df["MA240"])
-        & (df["MA240"] > df["MA480"])
-        & (df["MA480"] > df["MA960"])
-        & (df["MA960"] > df["MA1920"])
-    )
-    df["Slope_240"] = np.arctan((df["MA240"] - df["MA240"].shift(30)) / 30.0) * rad2deg
-    # 하락 반전 캔들: 직전 양봉을 감싸며 밀리는 음봉
-    # 직전 봉: 양봉(close > open), 현재 봉: 음봉(close < open)
-    # 현재 고가 > 직전 고가, 현재 저가 < 직전 저가
-    prev_bull = (c.shift(1) > o.shift(1))
-    curr_bear = (c < o)
-    engulf = (h > h.shift(1)) & (l < l.shift(1))
-    df["Is_Down_Turn_Candle"] = prev_bull & curr_bear & engulf
-
-    # 피벗 하이(20, 20) - ta.pivothigh(high, 20, 20)
-    win_max_h = h.rolling(window=41, min_periods=41).max()
-    is_pv_high = h.shift(20) == win_max_h
-    df["PvHigh_Point"] = np.where(is_pv_high, h.shift(20), np.nan)
-    df["Last_PvHigh"] = pd.Series(df["PvHigh_Point"], index=df.index).ffill()
-    pv_high_idx = []
-    last_h_idx = -1
-    for i in range(len(df)):
-        if not np.isnan(df["PvHigh_Point"].iloc[i]):
-            last_h_idx = i
-        pv_high_idx.append(last_h_idx)
-    df["Last_PvHigh_Idx"] = pv_high_idx
-    df["MA240_Shift20"] = df["MA240"].shift(20)
     return df
 
 
