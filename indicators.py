@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 
 
-def add_moving_averages(df: pd.DataFrame, periods=[20, 50, 200]) -> pd.DataFrame:
+def add_moving_averages(df: pd.DataFrame, periods=[20, 50, 200, 240, 480]) -> pd.DataFrame:
     """가격 데이터프레임에 다양한 기간의 이동평균선(MA)을 추가합니다."""
     df = df.copy()
     for p in periods:

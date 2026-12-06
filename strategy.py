@@ -91,6 +91,74 @@ def macd_strategy(df: pd.DataFrame, fast: int = 12, slow: int = 26, signal: int 
     return df
 
 
+def soxl_s1_stable_strategy(
+    df: pd.DataFrame,
+    ma50_gap: float = 0.02,
+    ma240_gap: float = 0.06,
+    pvlow_reb: float = 0.03,
+    tp_pct: float = 0.15,
+    sl_pct: float = 0.20,
+    req_profit_240: bool = True,
+) -> pd.DataFrame:
+    """
+    SOXL 안정형 Ver0.7 S1 전략 (롱온리)
+    - 매수: MA50 이격 하락 + MA240 이격 하락 + 피벗저점 반등
+    - 익절: tp_pct 달성 또는 (req_profit_240 시 수익구간에서 MA240 상향돌파)
+    - 손절: slpct 손실
+    """
+    df = df.copy()
+    n = len(df)
+    df["signal"] = 0
+    df["position"] = 0
+
+    # 필요한 컬럼 확인
+    if "MA50" not in df.columns or "MA240" not in df.columns:
+        return df
+
+    # 피벗 저점 계산 (최근 20봉 내 최저가)
+    df["pivot_low"] = df["low"].rolling(window=20, min_periods=1).min()
+
+    in_position = False
+    entry_price = 0.0
+
+    for i in range(1, n):
+        close = df["close"].iloc[i]
+        high = df["high"].iloc[i]
+        low = df["low"].iloc[i]
+        ma50 = df["MA50"].iloc[i]
+        ma240 = df["MA240"].iloc[i]
+        pivot = df["pivot_low"].iloc[i]
+
+        if not in_position:
+            # 매수 조건
+            cond1 = close < ma50 * (1 - ma50_gap)          # MA50 이격 하락
+            cond2 = close < ma240 * (1 - ma240_gap)        # MA240 이격 하락
+            cond3 = close >= pivot * (1 + pvlow_reb)       # 피벗저점 반등
+            if cond1 and cond2 and cond3:
+                df.iloc[i, df.columns.get_loc("signal")] = 1
+                df.iloc[i, df.columns.get_loc("position")] = 2
+                in_position = True
+                entry_price = close
+        else:
+            pnl = (close - entry_price) / entry_price
+            # 익절 조건
+            tp_hit = pnl >= tp_pct
+            # 240익절: 수익 구간 + MA240 상향 돌파
+            ma240_tp = False
+            if req_profit_240 and pnl > 0 and close > ma240:
+                ma240_tp = True
+            # 손절
+            sl_hit = pnl <= -sl_pct
+
+            if tp_hit or ma240_tp or sl_hit:
+                df.iloc[i, df.columns.get_loc("signal")] = -1
+                df.iloc[i, df.columns.get_loc("position")] = -2
+                in_position = False
+                entry_price = 0.0
+
+    return df
+
+
 def run_backtest(df: pd.DataFrame, initial_capital: float = 100000.0, commission: float = 0.001, long_only: bool = True) -> BacktestResult:
     """
 등락유 방식의 백테스팅을 실행합니다.
