@@ -567,8 +567,13 @@ def soxl_s8_pivot_low_strategy(
     entry_price = 0.0
     bars_in_trade = 0
     pivot_high_count = 0
+    prev_pvlow_val = np.nan  # 직전 피벗 로우 값 (진입 평가 후 갱신)
 
     for i in range(n):
+        # 피벗 로우 확정 시 직전 값 갱신
+        if not np.isnan(pvlow_pt_30[i]):
+            prev_pvlow_val = pvlow_pt_30[i]
+
         # --- 청산 (포지션 보유 중) ---
         if in_pos:
             bars_in_trade += 1
@@ -647,9 +652,9 @@ def soxl_s8_pivot_low_strategy(
         # --- 진입 (무포지션) ---
         has_pvlow = not np.isnan(pvlow_pt_30[i])
         cond_bearish = bool(bearish_240[i])
-        cond_pvlow_rise = has_pvlow and (pvlow_pt_30[i] > prev_pvlow_30[i])
-        cond_deep = has_pvlow and not np.isnan(ma1920_shift60[i]) and (prev_pvlow_30[i] < ma1920_shift60[i] * 0.7)
-        cond_price = (c_v[i] < ma960[i]) and (c_v[i] > prev_pvlow_30[i] * 1.05)
+        cond_pvlow_rise = has_pvlow and not np.isnan(prev_pvlow_val) and (pvlow_pt_30[i] > prev_pvlow_val)
+        cond_deep = has_pvlow and not np.isnan(ma1920_shift60[i]) and not np.isnan(prev_pvlow_val) and (prev_pvlow_val < ma1920_shift60[i] * 0.7)
+        cond_price = has_pvlow and not np.isnan(prev_pvlow_val) and (c_v[i] < ma960[i]) and (c_v[i] > prev_pvlow_val * 1.05)
         cond_rsi = not np.isnan(rsi_shift30[i]) and (rsi_shift30[i] < 30)
 
         if has_pvlow and cond_bearish and cond_pvlow_rise and cond_deep and cond_price and cond_rsi:
@@ -660,6 +665,8 @@ def soxl_s8_pivot_low_strategy(
             sig_arr[i] = 1
             reason_arr[i] = "S8진입"
             exec_price_arr[i] = c_v[i]
+            # 진입 평가 후 prev_pvLow_30 갱신
+            prev_pvlow_val = pvlow_pt_30[i]
         else:
             sig_arr[i] = -1
 
