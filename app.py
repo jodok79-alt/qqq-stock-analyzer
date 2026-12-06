@@ -117,7 +117,6 @@ with st.sidebar:
         s5_tp, s5_sl, s5_protect, s5_early = 0.25, 0.07, 0.10, 2
 
 
-@st.cache_data
 def load_and_prepare_data(path: str):
     """CSV를 로드하고 전체 구간에 대해 지표를 사전 계산하여 워밍업 손실을 방지합니다."""
     df = pd.read_csv(path)
