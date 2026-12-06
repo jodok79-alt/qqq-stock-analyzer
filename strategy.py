@@ -25,6 +25,165 @@ class BacktestResult:
 
 
 
+def soxl_s2_rsi_strategy(
+    df: pd.DataFrame,
+    rsi_low: float = 15.0,
+    rsi_break: float = 30.0,
+    pullback_bars: int = 5,
+    pullback_pct: float = 0.03,
+    tp_pct: float = 0.15,
+    sl_pct: float = 0.20,
+    req_profit_240: bool = True,
+) -> pd.DataFrame:
+    """
+    SOXL Ver0.7 (S2 RSI 과매도) 반등 매매 전략
+    - 과매도 감지: RSI < rsi_low + close < MA1920 + MA10 < MA50 < MA240 < MA960 역배열
+    - 1차 반등: 저점 까지 깨지 않고 low > MA10 → is_rsi_ma10 = True
+    - 2차 눈림목: high < MA10 뜯 수 계산, 반등 고점 기록
+    - 진입: 눈림목 6봉 이상 + 직전 close < 고점*(1-pullback_pct) + close > MA10 + RSI > rsi_break
+    """
+    df = df.copy()
+
+
+    # 필요 지표 확인
+    required = ["RSI", "MA10", "MA50", "MA240", "MA960", "MA1920"]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise KeyError(f"S2 전략 필요 컬럼 누락: {missing}")
+
+
+    c_arr = df["close"].values
+    h_arr = df["high"].values
+    l_arr = df["low"].values
+    rsi_arr = df["RSI"].values
+    ma10_arr = df["MA10"].values
+    ma50_arr = df["MA50"].values
+    ma240_arr = df["MA240"].values
+    ma960_arr = df["MA960"].values
+    ma1920_arr = df["MA1920"].values
+
+
+    n = len(df)
+    sig_arr = np.full(n, -1, dtype=int)
+    reason_arr = np.full(n, "", dtype=object)
+
+
+    in_pos = False
+    avg_p = 0.0
+
+
+    # S2 상태 기억
+    is_rsi_low = False
+    is_rsi_ma10 = False
+    rsi_low_val = 0.0
+    S2_low_count = 0
+    S2_high_val = 0.0
+
+
+    for i in range(n):
+        c = c_arr[i]
+        h = h_arr[i]
+        l = l_arr[i]
+        rsi = rsi_arr[i]
+        ma10 = ma10_arr[i]
+        ma50 = ma50_arr[i]
+        ma240 = ma240_arr[i]
+        ma960 = ma960_arr[i]
+        ma1920 = ma1920_arr[i]
+
+
+        if in_pos:
+            exit_reason = ""
+            if c >= avg_p * (1.0 + tp_pct):
+                exit_reason = "S2익절"
+            elif c <= avg_p * (1.0 - sl_pct):
+                exit_reason = "S2손절"
+            elif h > ma240 and ((not req_profit_240) or (c > avg_p)):
+                exit_reason = "240익절"
+
+
+            if exit_reason:
+                in_pos = False
+                avg_p = 0.0
+                sig_arr[i] = -1
+                reason_arr[i] = exit_reason
+                # 상태 초기화
+                is_rsi_low = False
+                is_rsi_ma10 = False
+                rsi_low_val = 0.0
+                S2_low_count = 0
+                S2_high_val = 0.0
+            else:
+                sig_arr[i] = 1
+            continue
+
+
+        # 과매도 감지
+        if not is_rsi_low:
+            if (
+                not np.isnan(ma1920)
+                and not np.isnan(ma10)
+                and (rsi < rsi_low)
+                and (c < ma1920)
+                and (ma10 < ma50 < ma240 < ma960)
+            ):
+                is_rsi_low = True
+                rsi_low_val = c
+                # 반등 상태 초기화
+                is_rsi_ma10 = False
+                S2_low_count = 0
+                S2_high_val = 0.0
+
+
+        # 1차 반등 확인 (저점 까지 깨지 않고 전체가 10선 위)
+        if is_rsi_low and not is_rsi_ma10:
+            if l > ma10 and c >= rsi_low_val * 0.995:
+                is_rsi_ma10 = True
+                S2_low_count = 0
+                S2_high_val = c
+
+
+        # 2차 눈림목 카운트 (진입 전 상태)
+        if is_rsi_ma10 and not in_pos:
+            if h < ma10:
+                S2_low_count += 1
+            # 반등 고점 갱신 (눈림목 중에도 고점 업데이트)
+            if c > S2_high_val:
+                S2_high_val = c
+
+
+            # 진입 조건
+            prev_c = c_arr[i - 1] if i > 0 else c
+            if (
+                S2_low_count > pullback_bars
+                and prev_c < S2_high_val * (1.0 - pullback_pct)
+                and c > ma10
+                and rsi > rsi_break
+            ):
+                in_pos = True
+                avg_p = c
+                sig_arr[i] = 1
+                reason_arr[i] = "S2진입"
+                # 진입 후 상태 초기화
+                is_rsi_low = False
+                is_rsi_ma10 = False
+                rsi_low_val = 0.0
+                S2_low_count = 0
+                S2_high_val = 0.0
+            else:
+                sig_arr[i] = -1
+        else:
+            sig_arr[i] = -1
+
+
+    df["signal"] = sig_arr
+    df["position"] = df["signal"].diff().fillna(0)
+    df["exit_reason"] = reason_arr
+    return df
+
+
+
+
 def soxl_s1_stable_strategy(
     df: pd.DataFrame,
     ma50_gap: float = 0.02,

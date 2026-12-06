@@ -8,6 +8,7 @@ import os
 from indicators import add_all_indicators
 from strategy import (
     soxl_s1_stable_strategy,
+    soxl_s2_rsi_strategy,
     run_backtest,
 )
 
@@ -81,19 +82,35 @@ with st.sidebar:
         "전략 선택",
         [
             "SOXL 안정형 (Ver0.7 S1)",
+            "SOXL RSI 과매도 (Ver0.7 S2)",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
     commission = st.number_input("편도 수수료 (소수점)", value=0.0005, step=0.0005, format="%.4f")
 
 
-    with st.expander("🛠️ SOXL 안정형 파라미터 설정", expanded=True):
-        s1_ma50_gap = st.number_input("MA50 이격 하락률 (%)", value=2.0, min_value=0.1, step=0.5) / 100
-        s1_ma240_gap = st.number_input("MA240 이격 하락률 (%)", value=6.0, min_value=0.5, step=1.0) / 100
-        s1_pvlow_reb = st.number_input("피벗저점 반등률 (%)", value=3.0, min_value=0.1, step=0.5) / 100
-        s1_tp_pct = st.number_input("S1 익절 (%)", value=15.0, min_value=1.0, step=1.0) / 100
-        s1_sl_pct = st.number_input("S1 손절 (%)", value=20.0, min_value=1.0, step=1.0) / 100
-        s1_req_p240 = st.checkbox("240익절 수익 구간 한정 (close > 평단가)", value=True)
+    if strategy_choice == "SOXL 안정형 (Ver0.7 S1)":
+        with st.expander("🛠️ SOXL 안정형 파라미터 설정", expanded=True):
+            s1_ma50_gap = st.number_input("MA50 이각 하락률 (%)", value=2.0, min_value=0.1, step=0.5) / 100
+            s1_ma240_gap = st.number_input("MA240 이각 하락률 (%)", value=6.0, min_value=0.5, step=1.0) / 100
+            s1_pvlow_reb = st.number_input("피벗저점 반등률 (%)", value=3.0, min_value=0.1, step=0.5) / 100
+            s1_tp_pct = st.number_input("S1 익절 (%)", value=15.0, min_value=1.0, step=1.0) / 100
+            s1_sl_pct = st.number_input("S1 손절 (%)", value=20.0, min_value=1.0, step=1.0) / 100
+            s1_req_p240 = st.checkbox("240익절 수익 구간 한정 (close > 평단가)", value=True)
+    else:
+        s1_ma50_gap, s1_ma240_gap, s1_pvlow_reb, s1_tp_pct, s1_sl_pct, s1_req_p240 = 0.02, 0.06, 0.03, 0.15, 0.20, True
+
+    if strategy_choice == "SOXL RSI 과매도 (Ver0.7 S2)":
+        with st.expander("🛠️ SOXL S2 파라미터 설정", expanded=True):
+            s2_rsi_low = st.number_input("RSI 과매도 기준", value=15.0, min_value=5.0, max_value=30.0, step=1.0)
+            s2_rsi_break = st.number_input("RSI 도파 기준", value=30.0, min_value=20.0, max_value=50.0, step=1.0)
+            s2_pullback_bars = st.number_input("눈림목 봉 수", value=5, min_value=1, max_value=20, step=1)
+            s2_pullback_pct = st.number_input("눈림목 하락률 (%)", value=3.0, min_value=1.0, max_value=10.0, step=0.5) / 100
+            s2_tp_pct = st.number_input("S2 익절 (%)", value=15.0, min_value=1.0, step=1.0) / 100
+            s2_sl_pct = st.number_input("S2 손절 (%)", value=20.0, min_value=1.0, step=1.0) / 100
+            s2_req_p240 = st.checkbox("S2 240익절 수익 구간 한정", value=True)
+    else:
+        s2_rsi_low, s2_rsi_break, s2_pullback_bars, s2_pullback_pct, s2_tp_pct, s2_sl_pct, s2_req_p240 = 15.0, 30.0, 5, 0.03, 0.15, 0.20, True
 
 
 
@@ -268,15 +285,29 @@ with tab3:
     st.subheader("매매 전략 백테스팅 결과")
 
 
-    strat_df = soxl_s1_stable_strategy(
-        df,
-        ma50_gap=s1_ma50_gap,
-        ma240_gap=s1_ma240_gap,
-        pvlow_reb=s1_pvlow_reb,
-        tp_pct=s1_tp_pct,
-        sl_pct=s1_sl_pct,
-        req_profit_240=s1_req_p240,
-    )
+    if strategy_choice == "SOXL 안정형 (Ver0.7 S1)":
+        strat_df = soxl_s1_stable_strategy(
+            df,
+            ma50_gap=s1_ma50_gap,
+            ma240_gap=s1_ma240_gap,
+            pvlow_reb=s1_pvlow_reb,
+            tp_pct=s1_tp_pct,
+            sl_pct=s1_sl_pct,
+            req_profit_240=s1_req_p240,
+        )
+        strategy_label = "SOXL 안정형"
+    else:
+        strat_df = soxl_s2_rsi_strategy(
+            df,
+            rsi_low=s2_rsi_low,
+            rsi_break=s2_rsi_break,
+            pullback_bars=s2_pullback_bars,
+            pullback_pct=s2_pullback_pct,
+            tp_pct=s2_tp_pct,
+            sl_pct=s2_sl_pct,
+            req_profit_240=s2_req_p240,
+        )
+        strategy_label = "SOXL RSI 과매도"
     result = run_backtest(strat_df, initial_capital, commission)
 
 
@@ -297,8 +328,8 @@ with tab3:
 
     step = max(1, len(df) // 2000)
     fig_eq = go.Figure()
-    fig_eq.add_trace(go.Scatter(x=df["ts_event"].iloc[::step], y=result.equity_curve.iloc[::step], mode="lines", name="SOXL 안정형", line=dict(color="blue", width=2)))
-    fig_eq.update_layout(title="SOXL 안정형 자본곱선", xaxis_title="시간", yaxis_title="포트폴리오 가치 ($)", height=450, template="plotly_white")
+    fig_eq.add_trace(go.Scatter(x=df["ts_event"].iloc[::step], y=result.equity_curve.iloc[::step], mode="lines", name=strategy_label, line=dict(color="blue", width=2)))
+    fig_eq.update_layout(title=f"{strategy_label} 자본곱선", xaxis_title="시간", yaxis_title="포트폴리오 가치 ($)", height=450, template="plotly_white")
     apply_korean_font(fig_eq)
     st.plotly_chart(fig_eq, use_container_width=True)
 
@@ -314,7 +345,7 @@ with tab3:
 
     fig_signal.add_trace(go.Scatter(x=buy_signals["ts_event"], y=buy_signals["low"] * 0.995, mode="markers", name="매수", marker=dict(color="green", size=11, symbol="triangle-up")))
     fig_signal.add_trace(go.Scatter(x=sell_signals["ts_event"], y=sell_signals["high"] * 1.005, mode="markers", name="매도", marker=dict(color="red", size=11, symbol="triangle-down")))
-    fig_signal.update_layout(title="SOXL 안정형 매매 신호", xaxis_title="시간", yaxis_title="가격 ($)", height=500, template="plotly_white")
+    fig_signal.update_layout(title=f"{strategy_label} 매매 신호", xaxis_title="시간", yaxis_title="가격 ($)", height=500, template="plotly_white")
     apply_korean_font(fig_signal)
     st.plotly_chart(fig_signal, use_container_width=True)
 

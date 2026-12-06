@@ -9,7 +9,7 @@ def add_moving_averages(df: pd.DataFrame, periods=None, copy: bool = True) -> pd
     if copy:
         df = df.copy()
     if periods is None:
-        periods = [20, 50, 200, 240, 480]
+        periods = [10, 20, 50, 200, 240, 480, 960, 1920]
     for p in periods:
         df[f"MA{p}"] = df["close"].rolling(window=p, min_periods=p).mean()
     return df
