@@ -102,15 +102,14 @@ with st.sidebar:
 
     if strategy_choice == "SOXL RSI 과매도 (Ver0.7 S2)":
         with st.expander("🛠️ SOXL S2 파라미터 설정", expanded=True):
-            s2_rsi_low = st.number_input("RSI 과매도 기준", value=15.0, min_value=5.0, max_value=30.0, step=1.0)
+            s2_rsi_low = st.number_input("RSI 과매도 기준", value=11.0, min_value=5.0, max_value=30.0, step=1.0)
             s2_rsi_break = st.number_input("RSI 도파 기준", value=30.0, min_value=20.0, max_value=50.0, step=1.0)
             s2_pullback_bars = st.number_input("눈림목 봉 수", value=5, min_value=1, max_value=20, step=1)
             s2_pullback_pct = st.number_input("눈림목 하락률 (%)", value=3.0, min_value=1.0, max_value=10.0, step=0.5) / 100
-            s2_tp_pct = st.number_input("S2 익절 (%)", value=15.0, min_value=1.0, step=1.0) / 100
-            s2_sl_pct = st.number_input("S2 손절 (%)", value=20.0, min_value=1.0, step=1.0) / 100
-            s2_req_p240 = st.checkbox("S2 240익절 수익 구간 한정", value=True)
+            s2_tp_pct = st.number_input("S2 지정가 익절 (%)", value=3.0, min_value=1.0, max_value=10.0, step=0.5) / 100
+            s2_sl_pct = st.number_input("S2 지정가 손절 (%)", value=5.0, min_value=1.0, max_value=10.0, step=0.5) / 100
     else:
-        s2_rsi_low, s2_rsi_break, s2_pullback_bars, s2_pullback_pct, s2_tp_pct, s2_sl_pct, s2_req_p240 = 15.0, 30.0, 5, 0.03, 0.15, 0.20, True
+        s2_rsi_low, s2_rsi_break, s2_pullback_bars, s2_pullback_pct, s2_tp_pct, s2_sl_pct = 11.0, 30.0, 5, 0.03, 0.03, 0.05
 
 
 
@@ -305,7 +304,6 @@ with tab3:
             pullback_pct=s2_pullback_pct,
             tp_pct=s2_tp_pct,
             sl_pct=s2_sl_pct,
-            req_profit_240=s2_req_p240,
         )
         strategy_label = "SOXL RSI 과매도"
     result = run_backtest(strat_df, initial_capital, commission)

@@ -27,25 +27,21 @@ class BacktestResult:
 
 def soxl_s2_rsi_strategy(
     df: pd.DataFrame,
-    rsi_low: float = 15.0,
+    rsi_low: float = 11.0,
     rsi_break: float = 30.0,
     pullback_bars: int = 5,
     pullback_pct: float = 0.03,
-    tp_pct: float = 0.15,
-    sl_pct: float = 0.20,
-    req_profit_240: bool = True,
+    tp_pct: float = 0.03,
+    sl_pct: float = 0.05,
 ) -> pd.DataFrame:
     """
-    SOXL Ver0.7 (S2 RSI 과매도) 반등 매매 전략
-    - 과매도 감지: RSI < rsi_low + close < MA1920 + MA10 < MA50 < MA240 < MA960 역배열
-    - 1차 반등: 저점 까지 깨지 않고 low > MA10 → is_rsi_ma10 = True
-    - 2차 눈림목: high < MA10 뜯 수 계산, 반등 고점 기록
-    - 진입: 눈림목 6봉 이상 + 직전 close < 고점*(1-pullback_pct) + close > MA10 + RSI > rsi_break
+    SOXL Ver0.7 (S2 RSI 과매도) 반등 매매 전략 — 최적화 백테스팅 기준
+    - 진입: 4단계 순차 통과 (과매돀 → 1차 반등 → 2차 눈림목 → 재도파)
+    - 청산: +3% 지정가 익절 / -5% 지정가 손절 / 1봉 즉시 손절
     """
     df = df.copy()
 
 
-    # 필요 지표 확인
     required = ["RSI", "MA10", "MA50", "MA240", "MA960", "MA1920"]
     missing = [c for c in required if c not in df.columns]
     if missing:
@@ -66,10 +62,12 @@ def soxl_s2_rsi_strategy(
     n = len(df)
     sig_arr = np.full(n, -1, dtype=int)
     reason_arr = np.full(n, "", dtype=object)
+    exec_price_arr = np.full(n, np.nan, dtype=float)
 
 
     in_pos = False
     avg_p = 0.0
+    entry_idx = -1
 
 
     # S2 상태 기억
@@ -93,21 +91,33 @@ def soxl_s2_rsi_strategy(
 
 
         if in_pos:
+            duration = i - entry_idx
             exit_reason = ""
-            if c >= avg_p * (1.0 + tp_pct):
-                exit_reason = "S2익절"
-            elif c <= avg_p * (1.0 - sl_pct):
-                exit_reason = "S2손절"
-            elif h > ma240 and ((not req_profit_240) or (c > avg_p)):
-                exit_reason = "240익절"
+            exit_px = np.nan
+
+
+            # 1봉 즉시 손절: 진입 다음 봉 고가가 평단가를 넘지 못함
+            if duration == 1 and h < avg_p:
+                exit_reason = "S2_1봉손절"
+                exit_px = c  # 봉 마감 체결
+            # 지정가 익절 (+3%) — 장중 고가가 도달하면 즉시 체결
+            elif h >= avg_p * (1.0 + tp_pct):
+                exit_reason = "S2_+3%익절"
+                exit_px = avg_p * (1.0 + tp_pct)
+            # 지정가 손절 (-5%) — 장중 저가가 도달하면 즉시 체결
+            elif l <= avg_p * (1.0 - sl_pct):
+                exit_reason = "S2_-5%손절"
+                exit_px = avg_p * (1.0 - sl_pct)
 
 
             if exit_reason:
                 in_pos = False
                 avg_p = 0.0
+                entry_idx = -1
                 sig_arr[i] = -1
                 reason_arr[i] = exit_reason
-                # 상태 초기화
+                exec_price_arr[i] = exit_px
+                # 대기 상태 초기화
                 is_rsi_low = False
                 is_rsi_ma10 = False
                 rsi_low_val = 0.0
@@ -118,8 +128,17 @@ def soxl_s2_rsi_strategy(
             continue
 
 
-        # 과매도 감지
-        if not is_rsi_low:
+        # 저점 이탈 리셋: 진행 중 low < rsi_low_val 시 전체 초기화
+        if is_rsi_low and l < rsi_low_val:
+            is_rsi_low = False
+            is_rsi_ma10 = False
+            rsi_low_val = 0.0
+            S2_low_count = 0
+            S2_high_val = 0.0
+
+
+        # 1단계: 규단적 과매돀 감지
+        if not is_rsi_low and not is_rsi_ma10:
             if (
                 not np.isnan(ma1920)
                 and not np.isnan(ma10)
@@ -128,31 +147,34 @@ def soxl_s2_rsi_strategy(
                 and (ma10 < ma50 < ma240 < ma960)
             ):
                 is_rsi_low = True
-                rsi_low_val = c
-                # 반등 상태 초기화
-                is_rsi_ma10 = False
+                rsi_low_val = l  # 저점 기록 (저가 기준)
                 S2_low_count = 0
                 S2_high_val = 0.0
 
 
-        # 1차 반등 확인 (저점 까지 깨지 않고 전체가 10선 위)
+        # 2단계: 1차 반등 확인 (low > MA10, 저점 유지)
         if is_rsi_low and not is_rsi_ma10:
-            if l > ma10 and c >= rsi_low_val * 0.995:
+            if l > ma10 and l >= rsi_low_val * 0.999:
                 is_rsi_ma10 = True
+                is_rsi_low = False
                 S2_low_count = 0
                 S2_high_val = c
 
 
-        # 2차 눈림목 카운트 (진입 전 상태)
+        # 3단계: 2차 눈림목 카운트
         if is_rsi_ma10 and not in_pos:
             if h < ma10:
                 S2_low_count += 1
-            # 반등 고점 갱신 (눈림목 중에도 고점 업데이트)
-            if c > S2_high_val:
-                S2_high_val = c
 
 
-            # 진입 조건
+            # 반등 고점 갱신: 최근 10봉 최고가 (ta.highest(high, 10))
+            window_start = max(0, i - 9)
+            recent_high = np.nanmax(h_arr[window_start : i + 1])
+            if not np.isnan(recent_high) and recent_high > S2_high_val:
+                S2_high_val = recent_high
+
+
+            # 4단계: 최종 매수 진입
             prev_c = c_arr[i - 1] if i > 0 else c
             if (
                 S2_low_count > pullback_bars
@@ -162,9 +184,11 @@ def soxl_s2_rsi_strategy(
             ):
                 in_pos = True
                 avg_p = c
+                entry_idx = i
                 sig_arr[i] = 1
                 reason_arr[i] = "S2진입"
-                # 진입 후 상태 초기화
+                exec_price_arr[i] = c
+                # 진입 후 대기 상태 초기화
                 is_rsi_low = False
                 is_rsi_ma10 = False
                 rsi_low_val = 0.0
@@ -179,6 +203,7 @@ def soxl_s2_rsi_strategy(
     df["signal"] = sig_arr
     df["position"] = df["signal"].diff().fillna(0)
     df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
     return df
 
 
@@ -317,11 +342,12 @@ def run_backtest(
     result.equity_curve = initial_capital * (1 + df["strategy_returns"]).cumprod()
 
 
-    # 거래 내역 추출 (자본곡선과 동일한 진입/청산가 및 수수료 반영)
+    # 거래 내역 추출 (지정가 체결 지원: exec_price 컬럼 존재 시 해당 가격 사용)
     pos_arr = df["pos_state"].values
     close_arr = df["close"].values
     ts_arr = df["ts_event"].values if "ts_event" in df.columns else df.index.values
     reason_arr = df["exit_reason"].values if "exit_reason" in df.columns else None
+    exec_arr = df["exec_price"].values if "exec_price" in df.columns else None
 
 
     trades = []
@@ -333,10 +359,12 @@ def run_backtest(
     for i in range(1, len(df)):
         if not in_pos and pos_arr[i] > 0:
             in_pos = True
-            entry_price = close_arr[i - 1]
+            # 진입가: exec_price가 있으면 그것을, 없으면 이전 봉 종가 사용
+            entry_price = exec_arr[i - 1] if exec_arr is not None and not np.isnan(exec_arr[i - 1]) else close_arr[i - 1]
             entry_time = ts_arr[i - 1]
         elif in_pos and pos_arr[i] == 0:
-            exit_price = close_arr[i - 1]
+            # 청산가: exec_price가 있으면 그것을, 없으면 이전 봉 종가 사용
+            exit_price = exec_arr[i - 1] if exec_arr is not None and not np.isnan(exec_arr[i - 1]) else close_arr[i - 1]
             pnl_pct = ((exit_price / entry_price) * (1 - commission) / (1 + commission) - 1.0) * 100
             trade = {
                 "entry_time": entry_time,
@@ -354,6 +382,27 @@ def run_backtest(
 
     result.trades = trades
     result.num_trades = len(trades)
+
+
+    # exec_price 기반 정확한 자본곱선 재계산 (지정가 체결 반영)
+    if exec_arr is not None and trades:
+        eq_vals = []
+        curr_cap = initial_capital
+        trade_idx = 0
+        for i in range(len(df)):
+            if trade_idx < len(trades):
+                t = trades[trade_idx]
+                et = pd.Timestamp(t["entry_time"])
+                xt = pd.Timestamp(t["exit_time"])
+                curr_t = pd.Timestamp(ts_arr[i])
+                if curr_t >= et and curr_t <= xt:
+                    if curr_t == xt:
+                        # 청산 봉: 수익률 반영
+                        pnl_mult = (1 + t["pnl_pct"] / 100)
+                        curr_cap *= pnl_mult
+                        trade_idx += 1
+            eq_vals.append(curr_cap)
+        result.equity_curve = pd.Series(eq_vals, index=df.index)
 
 
     if trades:
@@ -375,9 +424,13 @@ def run_backtest(
 
 
     bars_per_year = len(df) / years
-    strat_ret = df["strategy_returns"].dropna()
-    if strat_ret.std() > 0:
-        result.sharpe_ratio = (strat_ret.mean() / strat_ret.std()) * np.sqrt(bars_per_year)
+    # exec_price 재계산 시 일일 수익률이 더 정확해야 하므로 거래 내역 기반으로 일일 수익률 재계산
+    if exec_arr is not None and trades:
+        daily_rets = result.equity_curve.pct_change().fillna(0)
+    else:
+        daily_rets = df["strategy_returns"].dropna()
+    if daily_rets.std() > 0:
+        result.sharpe_ratio = (daily_rets.mean() / daily_rets.std()) * np.sqrt(bars_per_year)
 
 
     cummax = result.equity_curve.cummax()
