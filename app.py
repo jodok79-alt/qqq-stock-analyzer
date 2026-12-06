@@ -131,6 +131,11 @@ if not os.path.exists(csv_path):
     st.error(f"파일을 찾을 수 없습니다: {csv_path}")
     st.stop()
 
+# 지표 수정 후 캐시 초기화를 위한 버튼
+if st.sidebar.button("❗ 지표 캐시 초기화"):
+    st.cache_data.clear()
+    st.rerun()
+
 full_df = load_and_prepare_data(csv_path)
 symbol_name = str(full_df["symbol"].iloc[0]) if "symbol" in full_df.columns and not full_df.empty else "STOCK"
 
