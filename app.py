@@ -134,16 +134,16 @@ full_df = load_and_prepare_data(csv_path)
 symbol_name = str(full_df["symbol"].iloc[0]) if "symbol" in full_df.columns and not full_df.empty else "STOCK"
 
 
-# 날짜 필터링 (기본: 최근 3년 — 장기 전략 검증 고려)
+# 날짜 필터링 (기본: 백테스팅 기간 2023-01-03 ~ 2026-12-04)
 min_date = full_df["ts_event"].min()
 max_date = full_df["ts_event"].max()
-default_start = max(min_date, max_date - pd.Timedelta(days=365 * 3))
-
+bt_start = pd.Timestamp("2023-01-03", tz=min_date.tz)
+bt_end = pd.Timestamp("2026-12-04", tz=min_date.tz) + pd.Timedelta(days=1)
 
 if use_date_filter:
     date_range = st.sidebar.date_input(
         "날짜 범위",
-        [default_start.date(), max_date.date()],
+        [bt_start.date(), pd.Timestamp("2026-12-04").date()],
         min_value=min_date.date(),
         max_value=max_date.date(),
     )
@@ -152,9 +152,9 @@ if use_date_filter:
         end_ts = pd.Timestamp(date_range[1], tz=min_date.tz) + pd.Timedelta(days=1)
         df = full_df[(full_df["ts_event"] >= start_ts) & (full_df["ts_event"] <= end_ts)].reset_index(drop=True)
     else:
-        df = full_df[full_df["ts_event"] >= default_start].reset_index(drop=True)
+        df = full_df[(full_df["ts_event"] >= bt_start) & (full_df["ts_event"] <= bt_end)].reset_index(drop=True)
 else:
-    df = full_df[full_df["ts_event"] >= default_start].reset_index(drop=True)
+    df = full_df[(full_df["ts_event"] >= bt_start) & (full_df["ts_event"] <= bt_end)].reset_index(drop=True)
 
 
 if df.empty:
