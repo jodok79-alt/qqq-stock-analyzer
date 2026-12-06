@@ -59,7 +59,14 @@ with st.sidebar:
     st.header("⚡ 분석 설정")
 
 
-    default_path = "/home/jodok79/stock/qqq-local.csv"
+    st.subheader("데이터 선택")
+    symbol_option = st.selectbox("심볼 선택", ["SOXL (5분봉)", "QQQ (5분봉)", "직접 입력"])
+    if symbol_option == "SOXL (5분봉)":
+        default_path = "/home/jodok79/stock/soxl-itch-20221105-20261204.ohlcv-5m.csv"
+    elif symbol_option == "QQQ (5분봉)":
+        default_path = "/home/jodok79/stock/qqq-local.csv"
+    else:
+        default_path = "/home/jodok79/stock/soxl-itch-20221105-20261204.ohlcv-5m.csv"
     csv_path = st.text_input("CSV 파일 경로", value=default_path)
 
 
