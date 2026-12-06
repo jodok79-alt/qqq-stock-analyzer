@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import pandas as pd
 import numpy as np
-from typing import Dict, List
+from dataclasses import dataclass
+from typing import Dict, List, Literal
 
 
 class BacktestResult:
@@ -711,16 +714,21 @@ def soxl_s19_surge_strategy(
     avg_p = 0.0
     bars_in_trade = 0
 
+    in_pos = False
+    avg_p = 0.0
+    entry_idx = -1
+
     for i in range(1, n):
         o, c, h = o_v[i], c_v[i], h_v[i]
 
-        if in_pos:
-            bars_in_trade += 1
-            exit_price = np.nan
-            exit_reason = ""
+        exit_price = np.nan
+        exit_reason = ""
 
-            # 1) 단기 익젔 (duration < 10): limit = avg_p * 1.015 - 장중 즉시
-            if bars_in_trade >= 1 and bars_in_trade < short_dur:
+        if in_pos and i > entry_idx:
+            bars_in_trade = i - entry_idx
+
+            # 1) 단기 익절 (1 <= duration < 10): limit = avg_p * 1.015 - 장중 즉시
+            if bars_in_trade < short_dur:
                 lp = avg_p * (1.0 + tp_short_pct)
                 if o >= lp:
                     exit_price = o
@@ -729,7 +737,7 @@ def soxl_s19_surge_strategy(
                     exit_price = lp
                     exit_reason = f"ex19(+{tp_short_pct * 100:.1f}%)"
 
-            # 2) 장기 익젔 (duration >= 10): limit = avg_p * 1.12 - 장중 즉시
+            # 2) 장기 익절 (duration >= 10): limit = avg_p * 1.12 - 장중 즉시
             if not exit_reason and bars_in_trade >= short_dur:
                 lp = avg_p * (1.0 + tp_long_pct)
                 if o >= lp:
@@ -740,12 +748,11 @@ def soxl_s19_surge_strategy(
                     exit_reason = f"take {tp_long_pct * 100:.1f}%"
 
             # 3) 손절: close <= avg_p * 0.97 - 봉 마감
-            if not exit_reason:
-                if c <= avg_p * (1.0 - sl_pct):
-                    exit_price = c
-                    exit_reason = f"손절(-{sl_pct * 100:.1f}%)"
+            if not exit_reason and c <= avg_p * (1.0 - sl_pct):
+                exit_price = c
+                exit_reason = f"손절(-{sl_pct * 100:.1f}%)"
 
-            # 4) 패턴 청산: 연속 양봉 2봉 + 하락 반전 음봉 - 봉 마감
+            # 4) 패턴 청산: 직전 2연속 양봉 + 현재 음봉 - 봉 마감
             if not exit_reason and i >= 2:
                 prev_bull1 = c_v[i - 1] > o_v[i - 1]
                 prev_bull2 = c_v[i - 2] > o_v[i - 2]
@@ -755,10 +762,9 @@ def soxl_s19_surge_strategy(
                     exit_reason = "S19익절"
 
             # 5) 급락 청산: open < close[1] * 0.96 - 봉 마감
-            if not exit_reason:
-                if o < c_v[i - 1] * 0.96:
-                    exit_price = c
-                    exit_reason = "급락(-4%)"
+            if not exit_reason and i >= 1 and o < c_v[i - 1] * 0.96:
+                exit_price = c
+                exit_reason = "급락(-4%)"
 
             if exit_reason:
                 sig_arr[i] = -1
@@ -766,7 +772,7 @@ def soxl_s19_surge_strategy(
                 exec_price_arr[i] = exit_price
                 in_pos = False
                 avg_p = 0.0
-                bars_in_trade = 0
+                entry_idx = -1
             else:
                 sig_arr[i] = 1
             continue
@@ -784,7 +790,7 @@ def soxl_s19_surge_strategy(
         ):
             in_pos = True
             avg_p = c
-            bars_in_trade = 0
+            entry_idx = i
             sig_arr[i] = 1
             reason_arr[i] = "S19진입"
             exec_price_arr[i] = c
