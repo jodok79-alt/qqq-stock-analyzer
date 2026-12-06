@@ -362,6 +362,7 @@ with tab1:
         )
     )
 
+    fig.update_layout(
         title=f"{symbol_name} 캔들스틱 차트",
         xaxis_title="시간",
         yaxis_title="가격 ($)",
@@ -372,7 +373,7 @@ with tab1:
     apply_korean_font(fig)
     st.plotly_chart(fig, use_container_width=True)
 
-# 탭 3: 백테스팅 & 전략
+# 탭 2: 백테스팅 & 전략
 with tab2:
     st.subheader("매매 전략 백테스팅 결과")
 
