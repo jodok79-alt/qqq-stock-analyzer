@@ -67,6 +67,7 @@ with st.sidebar:
             "SOXL S3 상승 전환 (최적화)",
             "SOXL S5 MACD 급락 반등 (스윙)",
             "SOXL S8 피벗로우 상승 (스윙)",
+            "SOXL S19 MA1920 급등·수렴 (스윙)",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
@@ -128,6 +129,16 @@ with st.sidebar:
             s8_pvhigh_count = st.number_input("S8 피벗하이 카운트 기준", value=1, min_value=1, max_value=5, step=1)
     else:
         s8_tp, s8_sl, s8_rsi_overbought, s8_min_duration, s8_pvhigh_count = 0.30, 0.15, 88.0, 20, 1
+
+    # S19 파라미터
+    if strategy_choice == "SOXL S19 MA1920 급등·수렴 (스윙)":
+        with st.expander("🛠️ S19 MA1920 급등·수렴 파라미터", expanded=False):
+            s19_tp_short = st.number_input("S19 단기 익절 (%)", value=1.5, min_value=0.5, max_value=5.0, step=0.5) / 100
+            s19_tp_long = st.number_input("S19 장기 익절 (%)", value=12.0, min_value=5.0, max_value=30.0, step=1.0) / 100
+            s19_sl = st.number_input("S19 손절 (%)", value=3.0, min_value=1.0, max_value=10.0, step=0.5) / 100
+            s19_short_dur = st.number_input("S19 단기/장기 구분 봉수", value=10, min_value=5, max_value=30, step=1)
+    else:
+        s19_tp_short, s19_tp_long, s19_sl, s19_short_dur = 0.015, 0.12, 0.03, 10
 
 def load_and_prepare_data(path: str):
     """CSV를 로드하고 전체 구간에 대해 지표를 사전 계산하여 워밍업 손실을 방지합니다."""
@@ -316,6 +327,13 @@ with tab3:
             min_duration_period_sl=s8_min_duration,
             pvhigh_count_thresh=s8_pvhigh_count,
         ),
+        "SOXL S19 MA1920 급등·수렴 (스윙)": lambda d: soxl_s19_surge_strategy(
+            d,
+            tp_short_pct=s19_tp_short,
+            tp_long_pct=s19_tp_long,
+            sl_pct=s19_sl,
+            short_dur=s19_short_dur,
+        ),
     }
 
     strat_fn = strategies[strategy_choice]
@@ -460,6 +478,23 @@ with tab3:
                 "손절: -15%",
                 "피벗하이: 직전대비 낮은 피벗하이 2회 이상",
                 "기간손절: 20봉 초과 후 close < MA240"
+            ]
+        },
+        "SOXL S19 MA1920 급등·수렴 (스윙)": {
+            "진입": [
+                "직전 봉 종가 < MA1920 (도람 전)",
+                "현재 봉 종가 > 직전 봉 종가 * 1.02 (+2% 급등)",
+                "현재 봉 종가 > MA1920 (상향 도람)",
+                "MA1920 기울기 > 0 (30봉 양수 기울기)",
+                "MA50/MA240/MA480 수렴: 평 < 10% (MA240 기준)",
+                "MA240/MA480/MA960 수렴: 평 < 15% (MA480 기준)"
+            ],
+            "청산": [
+                "단기 지정가: 10봉 이내 +1.5% (ex19)",
+                "장기 지정가: 10봉 이상 +12.0% (take 12%)",
+                "손절: -3.0% (봉 마감 기준)",
+                "S19익절: 연속 양봉 + 하락 반전 캔들",
+                "급락: 시가 < 직전 봉 종가 * 0.96 (-4% 갱 하락)"
             ]
         }
     }

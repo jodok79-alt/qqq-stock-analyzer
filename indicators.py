@@ -164,6 +164,15 @@ def add_soxl_strategy_indicators(df: pd.DataFrame, copy: bool = True) -> pd.Data
     df["RSI_Shift30"] = df["RSI"].shift(30)
     df["MA1920_Shift60"] = df["MA1920"].shift(60)
 
+    # S19: MA 수렴 필터
+    ma_max1 = pd.concat([df["MA50"], df["MA240"], df["MA480"]], axis=1).max(axis=1)
+    ma_min1 = pd.concat([df["MA50"], df["MA240"], df["MA480"]], axis=1).min(axis=1)
+    df["Is_MA_Conv1"] = (ma_max1 - ma_min1) / df["MA240"].replace(0, np.nan) <= 0.10
+
+    ma_max2 = pd.concat([df["MA240"], df["MA480"], df["MA960"]], axis=1).max(axis=1)
+    ma_min2 = pd.concat([df["MA240"], df["MA480"], df["MA960"]], axis=1).min(axis=1)
+    df["Is_MA_Conv2"] = (ma_max2 - ma_min2) / df["MA480"].replace(0, np.nan) <= 0.15
+
     return df
 
 

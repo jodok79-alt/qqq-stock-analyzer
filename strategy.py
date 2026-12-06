@@ -677,6 +677,127 @@ def soxl_s8_pivot_low_strategy(
     return df
 
 
+def soxl_s19_surge_strategy(
+    df: pd.DataFrame,
+    tp_short_pct: float = 0.015,
+    tp_long_pct: float = 0.12,
+    sl_pct: float = 0.03,
+    short_dur: int = 10,
+) -> pd.DataFrame:
+    """
+    SOXL S19 MA1920 급등·수렴 스윙 전략
+    - 진입: MA1920 상향 도람 + 2% 급등 + 수렴 필터
+    - 청산: 단기 1.5% / 장기 12% 지정가 + 손절 3% + 패턴/급락
+    """
+    df = df.copy()
+    if "Is_MA_Conv1" not in df.columns or "Slope_1920" not in df.columns:
+        from indicators import add_soxl_strategy_indicators
+        df = add_soxl_strategy_indicators(df, copy=False)
+
+    o_v = df["open"].values
+    c_v = df["close"].values
+    h_v = df["high"].values
+    ma1920 = df["MA1920"].values
+    slope_1920 = df["Slope_1920"].values
+    conv1 = df["Is_MA_Conv1"].values
+    conv2 = df["Is_MA_Conv2"].values
+
+    n = len(df)
+    sig_arr = np.full(n, -1, dtype=int)
+    reason_arr = np.full(n, "", dtype=object)
+    exec_price_arr = np.full(n, np.nan, dtype=float)
+
+    in_pos = False
+    avg_p = 0.0
+    bars_in_trade = 0
+
+    for i in range(1, n):
+        o, c, h = o_v[i], c_v[i], h_v[i]
+
+        if in_pos:
+            bars_in_trade += 1
+            exit_price = np.nan
+            exit_reason = ""
+
+            # 1) 단기 익젔 (duration < 10): limit = avg_p * 1.015 - 장중 즉시
+            if bars_in_trade >= 1 and bars_in_trade < short_dur:
+                lp = avg_p * (1.0 + tp_short_pct)
+                if o >= lp:
+                    exit_price = o
+                    exit_reason = f"ex19(+{int(round(tp_short_pct * 100))}%)"
+                elif h >= lp:
+                    exit_price = lp
+                    exit_reason = f"ex19(+{int(round(tp_short_pct * 100))}%)"
+
+            # 2) 장기 익젔 (duration >= 10): limit = avg_p * 1.12 - 장중 즉시
+            if not exit_reason and bars_in_trade >= short_dur:
+                lp = avg_p * (1.0 + tp_long_pct)
+                if o >= lp:
+                    exit_price = o
+                    exit_reason = f"take {int(round(tp_long_pct * 100))}%"
+                elif h >= lp:
+                    exit_price = lp
+                    exit_reason = f"take {int(round(tp_long_pct * 100))}%"
+
+            # 3) 손절: close <= avg_p * 0.97 - 봉 마감
+            if not exit_reason:
+                if c <= avg_p * (1.0 - sl_pct):
+                    exit_price = c
+                    exit_reason = f"손절(-{int(round(sl_pct * 100))}%)"
+
+            # 4) 패턴 청산: 연속 양봉 2봉 + 하락 반전 음봉 - 봉 마감
+            if not exit_reason and i >= 2:
+                prev_bull1 = c_v[i - 1] > o_v[i - 1]
+                prev_bull2 = c_v[i - 2] > o_v[i - 2]
+                down_turn = c < o
+                if prev_bull1 and prev_bull2 and down_turn:
+                    exit_price = c
+                    exit_reason = "S19익절"
+
+            # 5) 급락 청산: open < close[1] * 0.96 - 봉 마감
+            if not exit_reason:
+                if o < c_v[i - 1] * 0.96:
+                    exit_price = c
+                    exit_reason = "급락(-4%)"
+
+            if exit_reason:
+                sig_arr[i] = -1
+                reason_arr[i] = exit_reason
+                exec_price_arr[i] = exit_price
+                in_pos = False
+                avg_p = 0.0
+                bars_in_trade = 0
+            else:
+                sig_arr[i] = 1
+            continue
+
+        # --- 진입 ---
+        if (
+            not np.isnan(ma1920[i])
+            and not np.isnan(slope_1920[i])
+            and (c_v[i - 1] < ma1920[i])          # 직전 봉 종가 < MA1920
+            and (c > c_v[i - 1] * 1.02)           # 현재 봉 +2% 급등
+            and (c > ma1920[i])                   # 현재 봉 > MA1920
+            and (slope_1920[i] > 0.0)             # MA1920 기울기 양수
+            and bool(conv1[i])                    # MA50/240/480 수렴 ≤ 10%
+            and bool(conv2[i])                    # MA240/480/960 수렴 ≤ 15%
+        ):
+            in_pos = True
+            avg_p = c
+            bars_in_trade = 0
+            sig_arr[i] = 1
+            reason_arr[i] = "S19진입"
+            exec_price_arr[i] = c
+        else:
+            sig_arr[i] = -1
+
+    df["signal"] = sig_arr
+    df["position"] = df["signal"].diff().fillna(0)
+    df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
+    return df
+
+
 def _calc_years(df: pd.DataFrame) -> float:
     """ts_event 기준으로 실제 경과 연수를 정확히 계산합니다."""
     if "ts_event" in df.columns and len(df) > 1:
