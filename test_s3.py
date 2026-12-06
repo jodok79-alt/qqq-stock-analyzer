@@ -12,7 +12,7 @@ df = df[df['ts_event'] >= bt_start].reset_index(drop=True)
 
 print(f'Data shape: {df.shape}')
 print(f'Slope_1920 NaN count: {df["Slope_1920"].isna().sum()}')
-print(f'S3_K NaN count: {df["S3_K"].isna().sum()}')
+print(f'S2_K NaN count: {df["S2_K"].isna().sum()}')
 
 strat_df = soxl_s3_trend_strategy(df)
 buy_count = (strat_df['position'] == 2).sum()

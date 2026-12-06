@@ -3,8 +3,6 @@ import numpy as np
 from typing import Dict, List
 
 
-
-
 class BacktestResult:
     """백테스팅 결과를 저장하는 클래스."""
     def __init__(self):
@@ -20,324 +18,78 @@ class BacktestResult:
         self.profit_factor: float = 0.0
 
 
-
-
-
-
-
-def soxl_s2_rsi_strategy(
-    df: pd.DataFrame,
-    rsi_low: float = 11.0,
-    rsi_break: float = 30.0,
-    pullback_bars: int = 5,
-    pullback_pct: float = 0.03,
-    tp_pct: float = 0.03,
-    sl_pct: float = 0.05,
-) -> pd.DataFrame:
-    """
-    SOXL Ver0.7 (S2 RSI 과매도) 반등 매매 전략 — 최적화 백테스팅 기준
-    - 진입: 4단계 순차 통과 (과매돀 → 1차 반등 → 2차 눈림목 → 재도파)
-    - 청산: +3% 지정가 익절 / -5% 지정가 손절 / 1봉 즉시 손절
-    """
+def ma_crossover_strategy(df: pd.DataFrame, fast: int = 20, slow: int = 50) -> pd.DataFrame:
+    """이동평균선 교차 전략 (Golden Cross / Death Cross)"""
     df = df.copy()
-
-
-    required = ["RSI", "MA10", "MA50", "MA240", "MA960", "MA1920"]
-    missing = [c for c in required if c not in df.columns]
-    if missing:
-        raise KeyError(f"S2 전략 필요 컬럼 누락: {missing}")
-
-
-    c_arr = df["close"].values
-    h_arr = df["high"].values
-    l_arr = df["low"].values
-    rsi_arr = df["RSI"].values
-    ma10_arr = df["MA10"].values
-    ma50_arr = df["MA50"].values
-    ma240_arr = df["MA240"].values
-    ma960_arr = df["MA960"].values
-    ma1920_arr = df["MA1920"].values
-
-
-    n = len(df)
-    # 최근 10봉 최고가 미리 계산 (ta.highest(high, 10))
-    rhigh_arr = np.full(n, np.nan, dtype=float)
-    for i in range(n):
-        window_start = max(0, i - 9)
-        rhigh_arr[i] = np.nanmax(h_arr[window_start : i + 1])
-    sig_arr = np.full(n, -1, dtype=int)
-    reason_arr = np.full(n, "", dtype=object)
-    exec_price_arr = np.full(n, np.nan, dtype=float)
-
-
-    in_pos = False
-    avg_p = 0.0
-    entry_idx = -1
-
-
-    # S2 상태 기억
-    is_rsi_low = False
-    is_rsi_ma10 = False
-    rsi_low_val = 0.0
-    S2_low_count = 0
-    S2_high_val = 0.0
-
-
-    for i in range(n):
-        c = c_arr[i]
-        h = h_arr[i]
-        l = l_arr[i]
-        rsi = rsi_arr[i]
-        ma10 = ma10_arr[i]
-        ma50 = ma50_arr[i]
-        ma240 = ma240_arr[i]
-        ma960 = ma960_arr[i]
-        ma1920 = ma1920_arr[i]
-
-
-        if in_pos:
-            duration = i - entry_idx
-            exit_reason = ""
-            exit_px = np.nan
-
-
-            # 1봉 즉시 손절: 진입 다음 봉 고가가 평단가를 넘지 못함
-            if duration == 1 and h < avg_p:
-                exit_reason = "S2_1봉손절"
-                exit_px = c  # 봉 마감 체결
-            # 지정가 익절 (+3%) — 장중 고가가 도달하면 즉시 체결
-            elif h >= avg_p * (1.0 + tp_pct):
-                exit_reason = "S2_+3%익절"
-                exit_px = avg_p * (1.0 + tp_pct)
-            # 지정가 손절 (-5%) — 장중 저가가 도달하면 즉시 체결
-            elif l <= avg_p * (1.0 - sl_pct):
-                exit_reason = "S2_-5%손절"
-                exit_px = avg_p * (1.0 - sl_pct)
-
-
-            if exit_reason:
-                in_pos = False
-                avg_p = 0.0
-                entry_idx = -1
-                sig_arr[i] = -1
-                reason_arr[i] = exit_reason
-                exec_price_arr[i] = exit_px
-                # 대기 상태 초기화
-                is_rsi_low = False
-                is_rsi_ma10 = False
-                rsi_low_val = 0.0
-                S2_low_count = 0
-                S2_high_val = 0.0
-            else:
-                sig_arr[i] = 1
-            continue
-
-
-        # 1단계: 규단적 과매돀 감지 — 모든 진행 상태 반드시 리셋
-        if (rsi < rsi_low) and (c < ma1920) and (ma10 < ma50 < ma240 < ma960):
-            is_rsi_low = True
-            rsi_low_val = l
-            is_rsi_ma10 = False   # 기존 2단계 상태 리셋
-            S2_high_val = 0.0     # 고점 리셋
-            S2_low_count = 0
-
-
-        # 저점 이탈 시 1·2단계 상태 모두 리셋 (핵심 수정 ①)
-        if not np.isnan(rsi_low_val) and (l < rsi_low_val):
-            is_rsi_low = False
-            is_rsi_ma10 = False   # 누락 시 6건 추가 진입 발생
-            S2_high_val = 0.0
-            S2_low_count = 0
-
-
-        # 2단계: 1차 반등 확인
-        if is_rsi_low and (l > ma10):
-            is_rsi_ma10 = True
-            is_rsi_low = False
-
-
-        # 3단계: 반드시 (high < ma10) 안에서만 카운트 및 고점 갱신 (핵심 수정 ②)
-        if is_rsi_ma10 and (h < ma10):
-            S2_low_count += 1
-            if S2_high_val < rhigh_arr[i]:
-                S2_high_val = rhigh_arr[i]
-
-
-        # 4단계: 최종 진입
-        if i > 0 and is_rsi_ma10 and (S2_low_count > 5) and (c > ma10) and (c_arr[i - 1] < S2_high_val * 0.97) and (rsi > 30.0):
-            in_pos = True
-            avg_p = c
-            entry_idx = i
-            sig_arr[i] = 1
-            reason_arr[i] = "S2진입"
-            exec_price_arr[i] = c
-            # 진입 후 대기 상태 초기화
-            is_rsi_low = False
-            is_rsi_ma10 = False
-            rsi_low_val = 0.0
-            S2_low_count = 0
-            S2_high_val = 0.0
-        else:
-            sig_arr[i] = -1
-
-
-    df["signal"] = sig_arr
+    ma_fast = df[f"MA{fast}"] if f"MA{fast}" in df.columns else df["close"].rolling(window=fast, min_periods=fast).mean()
+    ma_slow = df[f"MA{slow}"] if f"MA{slow}" in df.columns else df["close"].rolling(window=slow, min_periods=slow).mean()
+    df["signal"] = 0
+    df.loc[ma_fast > ma_slow, "signal"] = 1
+    df.loc[ma_fast < ma_slow, "signal"] = -1
+    df["signal"] = df["signal"].replace(0, np.nan).ffill().fillna(-1).astype(int)
     df["position"] = df["signal"].diff().fillna(0)
-    df["exit_reason"] = reason_arr
-    df["exec_price"] = exec_price_arr
     return df
 
 
-
-
-def soxl_s3_trend_strategy(
-    df: pd.DataFrame,
-    tp_pct: float = 0.03,
-    sl_pct: float = 0.07,
-) -> pd.DataFrame:
-    """
-    SOXL Ver0.7 (S3 상승 전환) 추세 추종형 스윙 전략
-    - 진입: 장기 우상향(slope_1920>0) + 정배열 초입(ma50>ma240>ma480, ma480 하락) +
-            240선 지지 눈림목(ma240<close<ma50) + s3_k 상승 + 2연속 양봉
-    - 청산: 수익이탈/ 무조건 -7% 손절/ ma50하락이탈/ 흡보장 3%/ 단기 3% 지정가
-    """
+def rsi_strategy(df: pd.DataFrame, period: int = 14, overbought: float = 70, oversold: float = 30) -> pd.DataFrame:
+    """RSI 반등 전략 (과매도 진입 후 과매수까지 포지션 유지)"""
     df = df.copy()
-
-
-    required = ["Slope_1920", "MA50", "MA240", "MA480", "MA1920",
-                "MA480_Falling", "MA50_Falling", "S3_K", "Is_Two_Bulls"]
-    missing = [c for c in required if c not in df.columns]
-    if missing:
-        raise KeyError(f"S3 전략 필요 컬럼 누락: {missing}")
-
-
-    c_arr = df["close"].values
-    h_arr = df["high"].values
-    l_arr = df["low"].values
-    ma50_arr = df["MA50"].values
-    ma240_arr = df["MA240"].values
-    ma480_arr = df["MA480"].values
-    ma1920_arr = df["MA1920"].values
-    slope1920_arr = df["Slope_1920"].values
-    ma480_falling_arr = df["MA480_Falling"].values
-    ma50_falling_arr = df["MA50_Falling"].values
-    s3k_arr = df["S3_K"].values
-    bulls_arr = df["Is_Two_Bulls"].values
-
-
-    n = len(df)
-    sig_arr = np.full(n, -1, dtype=int)
-    reason_arr = np.full(n, "", dtype=object)
-    exec_price_arr = np.full(n, np.nan, dtype=float)
-
-
-    in_pos = False
-    avg_p = 0.0
-    entry_idx = -1
-
-
-    # 보유 중 50선 아래 피벗 저점 카운트
-    ma50_pvlow_count = 0
-
-
-    for i in range(n):
-        c = c_arr[i]
-        h = h_arr[i]
-        l = l_arr[i]
-        ma50 = ma50_arr[i]
-        ma240 = ma240_arr[i]
-        ma480 = ma480_arr[i]
-        ma1920 = ma1920_arr[i]
-        slope1920 = slope1920_arr[i]
-        ma480_falling = bool(ma480_falling_arr[i]) if not np.isnan(ma480_falling_arr[i]) else False
-        ma50_falling = bool(ma50_falling_arr[i]) if not np.isnan(ma50_falling_arr[i]) else False
-        s3k = s3k_arr[i]
-        bulls = bulls_arr[i]
-
-
-        # S3_K 상승 전환: 현재 > 직전
-        s3k_rising = False
-        if i > 0 and not np.isnan(s3k) and not np.isnan(s3k_arr[i - 1]):
-            s3k_rising = s3k > s3k_arr[i - 1]
-
-
-        if in_pos:
-            duration = i - entry_idx
-            exit_reason = ""
-            exit_px = np.nan
-
-
-            # 1. 수익 이탈: duration>20 & close>=avg_p*1.03 & ma50_falling & low<ma240
-            if duration > 20 and c >= avg_p * (1.0 + tp_pct) and ma50_falling and l < ma240:
-                exit_reason = "S3_수익이탈"
-                exit_px = c
-            # 2. 무조건 손절: close <= avg_p * 0.93
-            elif c <= avg_p * (1.0 - sl_pct):
-                exit_reason = "S3_손절(-7%)"
-                exit_px = c
-            # 3. 50선 하락 이탈: pvlow>=2 & close<ma50 & close>ma1920
-            elif ma50_pvlow_count >= 2 and c < ma50 and c > ma1920:
-                exit_reason = "S3_ma50하락"
-                exit_px = c
-            # 4. 흡보장 익절: 0 < slope_1920 < 0.05 & close >= avg_p * 1.03
-            elif 0.0 < slope1920 < 0.05 and c >= avg_p * (1.0 + tp_pct):
-                exit_reason = "S3_흡보3%"
-                exit_px = c
-            # 5. 단기 익절: duration<10 & high >= avg_p * 1.03 (지정가)
-            elif duration < 10 and h >= avg_p * (1.0 + tp_pct):
-                exit_reason = "S3_단기3%"
-                exit_px = avg_p * (1.0 + tp_pct)
-
-
-            if exit_reason:
-                in_pos = False
-                avg_p = 0.0
-                entry_idx = -1
-                sig_arr[i] = -1
-                reason_arr[i] = exit_reason
-                exec_price_arr[i] = exit_px
-                ma50_pvlow_count = 0
-            else:
-                sig_arr[i] = 1
-                # 보유 중 50선 아래 피벗 저점 카운트
-                if c < ma50 and i >= 20 and i < n - 20:
-                    window_start = max(0, i - 20)
-                    window_end = min(n, i + 21)
-                    is_pv_low = l_arr[i - 20] == np.min(l_arr[window_start:window_end])
-                    if is_pv_low:
-                        ma50_pvlow_count += 1
-            continue
-
-
-        # 진입 조건
-        if (
-            not np.isnan(slope1920) and slope1920 > 0.0
-            and not np.isnan(ma50) and not np.isnan(ma240) and not np.isnan(ma480)
-            and (ma50 > ma240 > ma480)
-            and ma480_falling
-            and (c < ma50)
-            and (c > ma240)
-            and s3k_rising
-            and bool(bulls)
-        ):
-            in_pos = True
-            avg_p = c
-            entry_idx = i
-            sig_arr[i] = 1
-            reason_arr[i] = "S3진입"
-            exec_price_arr[i] = c
-            ma50_pvlow_count = 0
-        else:
-            sig_arr[i] = -1
-
-
-    df["signal"] = sig_arr
+    if "RSI" in df.columns and period == 14:
+        rsi = df["RSI"]
+    else:
+        delta = df["close"].diff()
+        gain = delta.clip(lower=0.0)
+        loss = (-delta).clip(lower=0.0)
+        avg_gain = gain.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+        avg_loss = loss.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+        rs = avg_gain / avg_loss.replace(0, np.nan)
+        rsi = 100.0 - (100.0 / (1.0 + rs))
+        rsi = np.where((avg_loss == 0) & (avg_gain > 0), 100.0, rsi)
+        rsi = np.where((avg_gain == 0) & (avg_loss > 0), 0.0, rsi)
+    df["signal"] = 0
+    df.loc[rsi < oversold, "signal"] = 1
+    df.loc[rsi > overbought, "signal"] = -1
+    df["signal"] = df["signal"].replace(0, np.nan).ffill().fillna(-1).astype(int)
     df["position"] = df["signal"].diff().fillna(0)
-    df["exit_reason"] = reason_arr
-    df["exec_price"] = exec_price_arr
     return df
 
 
+def bollinger_reversal_strategy(df: pd.DataFrame, period: int = 20, std_dev: float = 2.0) -> pd.DataFrame:
+    """볼린저 밴드 평균 반등 전략 (하단 이탈 매수, 상단 돌파 매도까지 유지)"""
+    df = df.copy()
+    if "BB_Upper" in df.columns and "BB_Lower" in df.columns and period == 20 and std_dev == 2.0:
+        bb_upper = df["BB_Upper"]
+        bb_lower = df["BB_Lower"]
+    else:
+        ma = df["close"].rolling(window=period, min_periods=period).mean()
+        std = df["close"].rolling(window=period, min_periods=period).std(ddof=0)
+        bb_upper = ma + (std * std_dev)
+        bb_lower = ma - (std * std_dev)
+    df["signal"] = 0
+    df.loc[df["close"] < bb_lower, "signal"] = 1
+    df.loc[df["close"] > bb_upper, "signal"] = -1
+    df["signal"] = df["signal"].replace(0, np.nan).ffill().fillna(-1).astype(int)
+    df["position"] = df["signal"].diff().fillna(0)
+    return df
+
+
+def macd_strategy(df: pd.DataFrame, fast: int = 12, slow: int = 26, signal: int = 9) -> pd.DataFrame:
+    """MACD 골든/데드 크로스 전략"""
+    df = df.copy()
+    if "MACD" in df.columns and "MACD_Signal" in df.columns and (fast, slow, signal) == (12, 26, 9):
+        macd_line = df["MACD"]
+        sig_line = df["MACD_Signal"]
+    else:
+        ema_fast = df["close"].ewm(span=fast, adjust=False).mean()
+        ema_slow = df["close"].ewm(span=slow, adjust=False).mean()
+        macd_line = ema_fast - ema_slow
+        sig_line = macd_line.ewm(span=signal, adjust=False).mean()
+    df["signal"] = 0
+    df.loc[macd_line > sig_line, "signal"] = 1
+    df.loc[macd_line < sig_line, "signal"] = -1
+    df["signal"] = df["signal"].replace(0, np.nan).ffill().fillna(-1).astype(int)
+    df["position"] = df["signal"].diff().fillna(0)
+    return df
 
 
 def soxl_s1_stable_strategy(
@@ -349,21 +101,11 @@ def soxl_s1_stable_strategy(
     sl_pct: float = 0.20,
     req_profit_240: bool = True,
 ) -> pd.DataFrame:
-    """
-    SOXL Ver0.7 (S1 안정형) 역추세 반등 매매 전략
-    - 진입: MA50 < MA240 < MA480 역배열, Slow Stoch(240,80,80) <= 20,
-            종가 <= MA50*(1-ma50_gap), 종가 <= MA240*(1-ma240_gap),
-            2연속 양봉, 종가 > 직전 피벗저점(20,20)*(1+pvlow_reb)
-    - 청산: 익절(+tp_pct), 손절(-sl_pct), 또는 high > MA240 (req_profit_240=True 시 수익 구간 한정)
-    """
+    """SOXL Ver0.7 (S1 안정형) 역추세 반등 매매 전략"""
     df = df.copy()
-
-
-    # 필요 지표가 없으면 즉석 계산
     if "S1_K" not in df.columns or "Last_PvLow" not in df.columns or "MA480" not in df.columns:
-        from indicators import add_soxl_s1_indicators
-        df = add_soxl_s1_indicators(df, copy=False)
-
+        from indicators import add_soxl_strategy_indicators
+        df = add_soxl_strategy_indicators(df, copy=False)
 
     c_arr = df["close"].values
     h_arr = df["high"].values
@@ -375,15 +117,13 @@ def soxl_s1_stable_strategy(
     pvlow_arr = df["Last_PvLow"].values
     bulls_arr = df["Is_Two_Bulls"].values
 
-
     n = len(df)
     sig_arr = np.full(n, -1, dtype=int)
     reason_arr = np.full(n, "", dtype=object)
-
+    exec_price_arr = np.full(n, np.nan, dtype=float)
 
     in_pos = False
     avg_p = 0.0
-
 
     for i in range(n):
         c = c_arr[i]
@@ -396,12 +136,12 @@ def soxl_s1_stable_strategy(
             elif h_arr[i] > ma240_arr[i] and ((not req_profit_240) or (c > avg_p)):
                 exit_reason = "240익절"
 
-
             if exit_reason:
                 in_pos = False
                 avg_p = 0.0
                 sig_arr[i] = -1
                 reason_arr[i] = exit_reason
+                exec_price_arr[i] = c
             else:
                 sig_arr[i] = 1
         else:
@@ -421,16 +161,288 @@ def soxl_s1_stable_strategy(
                 avg_p = c
                 sig_arr[i] = 1
                 reason_arr[i] = "S1진입"
+                exec_price_arr[i] = c
             else:
                 sig_arr[i] = -1
-
 
     df["signal"] = sig_arr
     df["position"] = df["signal"].diff().fillna(0)
     df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
     return df
 
 
+def soxl_s2_rsi_strategy(
+    df: pd.DataFrame,
+    rsi_thresh: float = 11.0,
+    tp_pct: float = 0.05,
+    sl_pct: float = 0.05,
+    use_1bar_stop: bool = True,
+) -> pd.DataFrame:
+    """
+    SOXL S2 RSI 과매도 전략 (최적화 완료: RSI < 11, 지정가 +5%/-5%, 1봉 손절)
+    - 저점 이탈 시 is_rsi_ma10 & S2_high_val 완전 초기화
+    - S2_high_val은 반드시 3단계(high < MA10) 안에서만 갱신
+    """
+    df = df.copy()
+    if "RSI_High_10" not in df.columns or "MA1920" not in df.columns:
+        from indicators import add_soxl_strategy_indicators
+        df = add_soxl_strategy_indicators(df, copy=False)
+
+    o_arr = df["open"].values
+    c_arr = df["close"].values
+    h_arr = df["high"].values
+    l_arr = df["low"].values
+    ma10_arr = df["MA10"].values
+    ma50_arr = df["MA50"].values
+    ma240_arr = df["MA240"].values
+    ma960_arr = df["MA960"].values
+    ma1920_arr = df["MA1920"].values
+    rsi_arr = df["RSI"].values
+    rhigh_arr = df["RSI_High_10"].values
+
+    n = len(df)
+    sig_arr = np.full(n, -1, dtype=int)
+    reason_arr = np.full(n, "", dtype=object)
+    exec_price_arr = np.full(n, np.nan, dtype=float)
+
+    in_pos = False
+    avg_p = 0.0
+    entry_idx = -1
+
+    is_rsi_low = False
+    is_rsi_ma10 = False
+    rsi_low_val = np.nan
+    s2_low_cout = 0
+    s2_high_val = 0.0
+
+    for i in range(n):
+        o, c, h, l = o_arr[i], c_arr[i], h_arr[i], l_arr[i]
+
+        if in_pos:
+            duration = i - entry_idx
+            exit_price = np.nan
+            exit_reason = ""
+
+            # 1) 장중 지정가 익절/손절 (진입 다음 봉부터 활성)
+            if duration >= 1:
+                stop_p = avg_p * (1.0 - sl_pct)
+                limit_p = avg_p * (1.0 + tp_pct)
+                if o <= stop_p:
+                    exit_price = o
+                    exit_reason = f"S2손절(-{int(sl_pct*100)}%)"
+                elif o >= limit_p:
+                    exit_price = o
+                    exit_reason = f"S2익절(+{int(tp_pct*100)}%)"
+                elif l <= stop_p:
+                    exit_price = stop_p
+                    exit_reason = f"S2손절(-{int(sl_pct*100)}%)"
+                elif h >= limit_p:
+                    exit_price = limit_p
+                    exit_reason = f"S2익절(+{int(tp_pct*100)}%)"
+
+            # 2) 1봉 즉시 손절
+            if not exit_reason and use_1bar_stop and (duration == 1) and (h < avg_p):
+                exit_price = c
+                exit_reason = "S2_1봉손절"
+
+            if exit_reason:
+                in_pos = False
+                avg_p = 0.0
+                entry_idx = -1
+                sig_arr[i] = -1
+                reason_arr[i] = exit_reason
+                exec_price_arr[i] = exit_price
+            else:
+                sig_arr[i] = 1
+
+            # 보유 중 상태 초기화
+            is_rsi_low = False
+            is_rsi_ma10 = False
+            s2_high_val = 0.0
+            s2_low_cout = 0
+        else:
+            if not np.isnan(ma1920_arr[i]) and not np.isnan(rsi_arr[i]):
+                # 1단계: 극단적 과매도 감지
+                if (rsi_arr[i] < rsi_thresh) and (c < ma1920_arr[i]) and (ma10_arr[i] < ma50_arr[i] < ma240_arr[i] < ma960_arr[i]):
+                    is_rsi_low = True
+                    rsi_low_val = l
+                    is_rsi_ma10 = False
+                    s2_high_val = 0.0
+                    s2_low_cout = 0
+
+                # 저점 이탈 시 전체 리셋
+                if not np.isnan(rsi_low_val) and (l < rsi_low_val):
+                    is_rsi_low = False
+                    is_rsi_ma10 = False
+                    s2_high_val = 0.0
+                    s2_low_cout = 0
+
+                # 2단계: 1차 반등 (MA10 안착)
+                if is_rsi_low and (l > ma10_arr[i]):
+                    is_rsi_ma10 = True
+                    is_rsi_low = False
+
+                # 3단계: 2차 눌림목 카운트 및 반등 고점 갱신 (반드시 high < MA10 내부)
+                if is_rsi_ma10 and (h < ma10_arr[i]):
+                    s2_low_cout += 1
+                    if s2_high_val < rhigh_arr[i]:
+                        s2_high_val = rhigh_arr[i]
+
+                # 4단계: 최종 진입
+                if i > 0 and is_rsi_ma10 and (s2_low_cout > 5) and (c > ma10_arr[i]) and (c_arr[i - 1] < s2_high_val * 0.97) and (rsi_arr[i] > 30.0):
+                    in_pos = True
+                    avg_p = c
+                    entry_idx = i
+                    sig_arr[i] = 1
+                    reason_arr[i] = "S2진입"
+                    exec_price_arr[i] = c
+                    is_rsi_ma10 = False
+                    s2_high_val = 0.0
+                    s2_low_cout = 0
+                else:
+                    sig_arr[i] = -1
+            else:
+                sig_arr[i] = -1
+
+    df["signal"] = sig_arr
+    df["position"] = df["signal"].diff().fillna(0)
+    df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
+    return df
+
+
+def soxl_s3_trend_strategy(
+    df: pd.DataFrame,
+    sl_pct: float = 0.07,
+) -> pd.DataFrame:
+    """
+    SOXL S3 상승 전환 전략 (최적화 완료: 무조건 -7% 손절, 각도 Degree 기반 slope_1920, 정확한 crossunder)
+    """
+    df = df.copy()
+    if "S2_K_Rising" not in df.columns or "Slope_1920" not in df.columns:
+        from indicators import add_soxl_strategy_indicators
+        df = add_soxl_strategy_indicators(df, copy=False)
+
+    o_arr = df["open"].values
+    c_arr = df["close"].values
+    h_arr = df["high"].values
+    ma50_arr = df["MA50"].values
+    ma240_arr = df["MA240"].values
+    ma480_arr = df["MA480"].values
+    ma1920_arr = df["MA1920"].values
+    s2k_ris = df["S2_K_Rising"].values
+    ma50_fal = df["MA50_Falling"].values
+    ma480_fal = df["MA480_Falling"].values
+    two_bulls = df["Is_Two_Bulls"].values
+    slp1920 = df["Slope_1920"].values
+    pvlow_arr = df["PvLow_Point"].values
+    ma50_s20 = df["MA50_Shift20"].values
+    cu_l_240 = df["CU_Low_MA240"].values
+    cu_c_50 = df["CU_Close_MA50"].values
+
+    n = len(df)
+    sig_arr = np.full(n, -1, dtype=int)
+    reason_arr = np.full(n, "", dtype=object)
+    exec_price_arr = np.full(n, np.nan, dtype=float)
+
+    in_pos = False
+    avg_p = 0.0
+    entry_idx = -1
+
+    last_pvlow_val = np.nan
+    ma50_pvlow_cout = 0
+    limit_active = False
+    limit_price = 0.0
+    limit_reason = ""
+
+    for i in range(n):
+        o_v, c_v, h_v = o_arr[i], c_arr[i], h_arr[i]
+
+        # 피벗 저점 카운터 갱신
+        if not np.isnan(pvlow_arr[i]):
+            pvl = pvlow_arr[i]
+            if in_pos:
+                if not np.isnan(last_pvlow_val):
+                    if (pvl < ma50_s20[i]) and (pvl > last_pvlow_val * 1.01):
+                        ma50_pvlow_cout += 1
+                    if pvl < last_pvlow_val:
+                        ma50_pvlow_cout = 0
+            else:
+                ma50_pvlow_cout = 0
+            last_pvlow_val = pvl
+
+        if in_pos:
+            duration = i - entry_idx
+            exit_price = np.nan
+            exit_reason = ""
+
+            if limit_active and duration >= 1:
+                if o_v >= limit_price:
+                    exit_price = o_v
+                    exit_reason = limit_reason
+                elif h_v >= limit_price:
+                    exit_price = limit_price
+                    exit_reason = limit_reason
+
+            if not exit_reason:
+                if (duration > 20) and (c_v >= avg_p * 1.03) and bool(ma50_fal[i]) and bool(cu_l_240[i]):
+                    exit_price = c_v
+                    exit_reason = "S3수익이탈"
+                elif c_v <= avg_p * (1.0 - sl_pct):
+                    exit_price = c_v
+                    exit_reason = f"S3손절(-{int(sl_pct*100)}%)"
+                elif (ma50_pvlow_cout >= 2) and bool(cu_c_50[i]) and (c_v > ma1920_arr[i]):
+                    exit_price = c_v
+                    exit_reason = "S3_ma50하락"
+                else:
+                    if (duration < 10) and (h_v >= avg_p * 1.03):
+                        limit_active = True
+                        limit_price = avg_p * 1.03
+                        limit_reason = "S3_단기3%"
+                    elif (slp1920[i] > 0.0) and (slp1920[i] < 0.05) and (c_v >= avg_p * 1.03):
+                        limit_active = True
+                        limit_price = avg_p * 1.03
+                        limit_reason = "S3_횡보3%"
+
+            if exit_reason:
+                in_pos = False
+                avg_p = 0.0
+                entry_idx = -1
+                limit_active = False
+                ma50_pvlow_cout = 0
+                sig_arr[i] = -1
+                reason_arr[i] = exit_reason
+                exec_price_arr[i] = exit_price
+            else:
+                sig_arr[i] = 1
+        else:
+            if (
+                not np.isnan(slp1920[i])
+                and bool(s2k_ris[i])
+                and bool(ma480_fal[i])
+                and (ma50_arr[i] > ma240_arr[i] > ma480_arr[i])
+                and bool(two_bulls[i])
+                and (c_v < ma50_arr[i])
+                and (c_v > ma240_arr[i])
+                and (slp1920[i] > 0.0)
+            ):
+                in_pos = True
+                avg_p = c_v
+                entry_idx = i
+                limit_active = False
+                ma50_pvlow_cout = 0
+                sig_arr[i] = 1
+                reason_arr[i] = "S3진입"
+                exec_price_arr[i] = c_v
+            else:
+                sig_arr[i] = -1
+
+    df["signal"] = sig_arr
+    df["position"] = df["signal"].diff().fillna(0)
+    df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
+    return df
 
 
 def _calc_years(df: pd.DataFrame) -> float:
@@ -441,176 +453,127 @@ def _calc_years(df: pd.DataFrame) -> float:
     return max(len(df) / (252 * 78), 1e-6)
 
 
-
-
 def run_backtest(
     df: pd.DataFrame,
-    initial_capital: float = 100000.0,
-    commission: float = 0.001,
+    initial_capital: float = 5000.0,
+    commission: float = 0.0005,
     long_only: bool = True,
 ) -> BacktestResult:
     """
     백테스팅을 실행합니다.
-    - signal: 1=매수 유지, -1=청산/관망
-    - exec_price 컬럼 존재 시 지정가 체결 반영
-    - 데이터 종료 시 미청산 포지션은 강제 청산 기록
+    - exec_price 컬럼이 있으면 장중 지정가(limit/stop) 체결가를 정확히 반영
+    - 없으면 봉 마감(close) 기준 체결
     """
     result = BacktestResult()
     df = df.copy().reset_index(drop=True)
-
 
     if "signal" not in df.columns or df.empty:
         result.equity_curve = pd.Series([initial_capital] * len(df), index=df.index)
         return result
 
-
-    c_arr = df["close"].values
+    sig_arr = df["signal"].replace(0, np.nan).ffill().fillna(-1).values
+    close_arr = df["close"].values
     ts_arr = df["ts_event"].values if "ts_event" in df.columns else df.index.values
     reason_arr = df["exit_reason"].values if "exit_reason" in df.columns else None
     exec_arr = df["exec_price"].values if "exec_price" in df.columns else None
 
-
     n = len(df)
-    trades = []
-    in_pos = False
+    eq_curve = np.empty(n, dtype=float)
+    trades: List[Dict] = []
+
+    capital = float(initial_capital)
+    shares = 0.0
     entry_price = 0.0
     entry_time = None
-    entry_idx = -1
-    position = 0
+    in_pos = False
 
-
-    # === Phase 1: 거래 내역 추출 ===
     for i in range(n):
-        sig = df["signal"].iloc[i]
+        sig = sig_arr[i]
+        c = close_arr[i]
+        ex_p = exec_arr[i] if (exec_arr is not None and not np.isnan(exec_arr[i])) else c
 
-
-        if not in_pos and sig == 1:
-            in_pos = True
-            entry_idx = i
-            entry_price = exec_arr[i] if exec_arr is not None and not np.isnan(exec_arr[i]) else c_arr[i]
+        if not in_pos and sig > 0:
+            # 매수 진입
+            entry_price = ex_p
             entry_time = ts_arr[i]
-            position = 1 if long_only else 1
-
-
-        elif in_pos and sig == -1:
-            exit_price = exec_arr[i] if exec_arr is not None and not np.isnan(exec_arr[i]) else c_arr[i]
-            pnl_pct = ((exit_price / entry_price) * (1 - commission) / (1 + commission) - 1.0) * 100
-
-
+            shares = (capital * (1.0 - commission)) / entry_price
+            in_pos = True
+        elif in_pos and sig <= 0:
+            # 매도 청산
+            exit_price = ex_p
+            exit_val = shares * exit_price * (1.0 - commission)
+            pnl_pct = (exit_val / capital - 1.0) * 100.0
             trade = {
                 "entry_time": entry_time,
                 "exit_time": ts_arr[i],
                 "entry_price": round(float(entry_price), 4),
                 "exit_price": round(float(exit_price), 4),
-                "position": position,
+                "position": 1,
                 "pnl_pct": round(float(pnl_pct), 2),
             }
             if reason_arr is not None:
                 trade["reason"] = reason_arr[i]
             trades.append(trade)
-
-
+            capital = exit_val
+            shares = 0.0
             in_pos = False
-            position = 0
 
+        eq_curve[i] = capital if not in_pos else shares * c
 
-    # 데이터 종료 시 미청산 포지션 강제 청산
-    if in_pos:
-        exit_price = c_arr[-1]
-        pnl_pct = ((exit_price / entry_price) * (1 - commission) / (1 + commission) - 1.0) * 100
-        trade = {
-            "entry_time": entry_time,
-            "exit_time": ts_arr[-1],
-            "entry_price": round(float(entry_price), 4),
-            "exit_price": round(float(exit_price), 4),
-            "position": position,
-            "pnl_pct": round(float(pnl_pct), 2),
-            "reason": "강제청산(종료)",
-        }
-        trades.append(trade)
-        in_pos = False
-
-
+    result.equity_curve = pd.Series(eq_curve, index=df.index)
     result.trades = trades
     result.num_trades = len(trades)
-
 
     if trades:
         pnls = [t["pnl_pct"] for t in trades]
         wins = [p for p in pnls if p > 0]
         losses = [p for p in pnls if p <= 0]
-        result.win_rate = len(wins) / len(pnls) * 100
+        result.win_rate = len(wins) / len(pnls) * 100.0
         result.avg_trade_return = float(np.mean(pnls))
         total_loss = abs(sum(losses))
         result.profit_factor = (sum(wins) / total_loss) if total_loss > 0 else float("inf")
 
-
-    # === Phase 2: 자본곱선 계산 ===
-    has_exec = exec_arr is not None and trades
-
-
-    if has_exec:
-        # exec_price 지원: 거래 기반 자본곱선 (지정가 체결 반영)
-        eq_arr = np.full(n, initial_capital, dtype=float)
-        curr_cap = initial_capital
-        trade_idx = 0
-
-
-        for i in range(n):
-            if trade_idx < len(trades):
-                t = trades[trade_idx]
-                et = pd.Timestamp(t["entry_time"])
-                xt = pd.Timestamp(t["exit_time"])
-                curr_t = pd.Timestamp(ts_arr[i])
-
-
-                if curr_t > et and curr_t <= xt:
-                    if curr_t == xt:
-                        pnl_mult = (1 + t["pnl_pct"] / 100)
-                        curr_cap *= pnl_mult
-                        trade_idx += 1
-                elif curr_t > xt:
-                    trade_idx += 1
-
-
-            eq_arr[i] = curr_cap
-
-
-        result.equity_curve = pd.Series(eq_arr, index=df.index)
-    else:
-        # S1: 봉 마감 체결 (기존 방식)
-        held_signal = df["signal"].replace(0, np.nan).ffill().fillna(-1)
-        raw_signal = held_signal.shift(1).fillna(-1)
-        df["pos_state"] = np.where(raw_signal > 0, 1, 0) if long_only else raw_signal
-
-
-        df["returns"] = df["close"].pct_change().fillna(0)
-        df["position_change"] = df["pos_state"].diff().abs().fillna(0)
-        df["strategy_returns"] = df["pos_state"] * df["returns"] - df["position_change"] * commission
-        result.equity_curve = initial_capital * (1 + df["strategy_returns"]).cumprod()
-
-
     final_value = result.equity_curve.iloc[-1]
-    result.total_return = (final_value / initial_capital - 1) * 100
-
+    result.total_return = (final_value / initial_capital - 1.0) * 100.0
 
     years = _calc_years(df)
-    result.annual_return = ((final_value / initial_capital) ** (1 / years) - 1) * 100
-
+    result.annual_return = ((final_value / initial_capital) ** (1.0 / years) - 1.0) * 100.0
 
     bars_per_year = len(df) / years
-    daily_rets = result.equity_curve.pct_change().fillna(0)
-    if daily_rets.std() > 0:
-        result.sharpe_ratio = (daily_rets.mean() / daily_rets.std()) * np.sqrt(bars_per_year)
-
+    eq_ret = result.equity_curve.pct_change().dropna()
+    if eq_ret.std() > 0:
+        result.sharpe_ratio = (eq_ret.mean() / eq_ret.std()) * np.sqrt(bars_per_year)
 
     cummax = result.equity_curve.cummax()
-    result.max_drawdown = ((result.equity_curve - cummax) / cummax).min() * 100
-
+    result.max_drawdown = ((result.equity_curve - cummax) / cummax).min() * 100.0
 
     return result
 
 
+def buy_and_hold_backtest(df: pd.DataFrame, initial_capital: float = 5000.0) -> BacktestResult:
+    """바이앤홀드(Buy & Hold) 전략의 백테스팅 결과를 반환합니다."""
+    result = BacktestResult()
+    df = df.copy().reset_index(drop=True)
+    if df.empty:
+        result.equity_curve = pd.Series(dtype=float)
+        return result
 
+    df["returns"] = df["close"].pct_change().fillna(0)
+    result.equity_curve = initial_capital * (1 + df["returns"]).cumprod()
 
+    final_value = result.equity_curve.iloc[-1]
+    result.total_return = (final_value / initial_capital - 1.0) * 100.0
 
+    years = _calc_years(df)
+    result.annual_return = ((final_value / initial_capital) ** (1.0 / years) - 1.0) * 100.0
+
+    bars_per_year = len(df) / years
+    ret = df["returns"].dropna()
+    if ret.std() > 0:
+        result.sharpe_ratio = (ret.mean() / ret.std()) * np.sqrt(bars_per_year)
+
+    cummax = result.equity_curve.cummax()
+    result.max_drawdown = ((result.equity_curve - cummax) / cummax).min() * 100.0
+    result.num_trades = 1
+
+    return result
