@@ -6,15 +6,10 @@ import os
 
 from indicators import add_all_indicators
 from strategy import (
-    ma_crossover_strategy,
-    rsi_strategy,
-    bollinger_reversal_strategy,
-    macd_strategy,
     soxl_s1_stable_strategy,
     soxl_s2_rsi_strategy,
     soxl_s3_trend_strategy,
     run_backtest,
-    buy_and_hold_backtest,
 )
 
 pio.templates.default = "plotly_white"
@@ -68,18 +63,13 @@ with st.sidebar:
             "SOXL S1 안정형 (Ver0.7)",
             "SOXL S2 RSI 과매도 (최적화)",
             "SOXL S3 상승 전환 (최적화)",
-            "MA 교차",
-            "RSI 반등",
-            "볼린저 반등",
-            "MACD 크로스",
-            "모든 전략 비교",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
     commission = st.number_input("편도 수수료 (소수점)", value=0.0005, step=0.0005, format="%.4f")
 
     # S1 파라미터
-    if strategy_choice in ["SOXL S1 안정형 (Ver0.7)", "모든 전략 비교"]:
+    if strategy_choice == "SOXL S1 안정형 (Ver0.7)":
         with st.expander("🛠️ S1 안정형 파라미터", expanded=False):
             s1_ma50_gap = st.number_input("MA50 이격 하락률 (%)", value=2.0, min_value=0.1, step=0.5) / 100
             s1_ma240_gap = st.number_input("MA240 이격 하락률 (%)", value=6.0, min_value=0.5, step=1.0) / 100
@@ -93,7 +83,7 @@ with st.sidebar:
         )
 
     # S2 파라미터
-    if strategy_choice in ["SOXL S2 RSI 과매도 (최적화)", "모든 전략 비교"]:
+    if strategy_choice == "SOXL S2 RSI 과매도 (최적화)":
         with st.expander("🛠️ S2 RSI 과매도 파라미터", expanded=False):
             s2_rsi_thresh = st.number_input("1단계 RSI 기준 (<)", value=11.0, min_value=5.0, max_value=30.0, step=1.0)
             s2_tp_pct = st.number_input("S2 익절 (%)", value=5.0, min_value=1.0, step=1.0) / 100
@@ -103,7 +93,7 @@ with st.sidebar:
         s2_rsi_thresh, s2_tp_pct, s2_sl_pct, s2_1bar_stop = 11.0, 0.05, 0.05, True
 
     # S3 파라미터
-    if strategy_choice in ["SOXL S3 상승 전환 (최적화)", "모든 전략 비교"]:
+    if strategy_choice == "SOXL S3 상승 전환 (최적화)":
         with st.expander("🛠️ S3 상승 전환 파라미터", expanded=False):
             s3_sl_pct = st.number_input("S3 무조건 손절 (%)", value=7.0, min_value=1.0, max_value=20.0, step=1.0) / 100
     else:
@@ -274,117 +264,57 @@ with tab3:
             d,
             sl_pct=s3_sl_pct,
         ),
-        "MA 교차": lambda d: ma_crossover_strategy(d, 20, 50),
-        "RSI 반등": lambda d: rsi_strategy(d, 14, 70, 30),
-        "볼린저 반등": lambda d: bollinger_reversal_strategy(d, 20, 2.0),
-        "MACD 크로스": lambda d: macd_strategy(d, 12, 26, 9),
     }
 
-    if strategy_choice == "모든 전략 비교":
-        results = {}
-        for name, strat_fn in strategies.items():
-            strat_df = strat_fn(df)
-            results[name] = run_backtest(strat_df, initial_capital, commission)
+    strat_fn = strategies[strategy_choice]
+    strat_df = strat_fn(df)
+    result = run_backtest(strat_df, initial_capital, commission)
 
-        bh_result = buy_and_hold_backtest(df, initial_capital)
-        results["바이앤홀드"] = bh_result
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("총 수익률", f"{result.total_return:.2f}%")
+    col2.metric("연간 수익률", f"{result.annual_return:.2f}%")
+    col3.metric("샤프 비율", f"{result.sharpe_ratio:.2f}")
+    col4.metric("최대 드로우다운", f"{result.max_drawdown:.2f}%")
 
-        summary_data = []
-        for name, res in results.items():
-            pf_str = "∞" if res.profit_factor == float("inf") else f"{res.profit_factor:.2f}"
-            summary_data.append({
-                "전략": name,
-                "총 수익률 (%)": f"{res.total_return:.2f}",
-                "연간 수익률 (%)": f"{res.annual_return:.2f}",
-                "샤프 비율": f"{res.sharpe_ratio:.2f}",
-                "최대 드로우다운 (%)": f"{res.max_drawdown:.2f}",
-                "총 거래 횟수": res.num_trades,
-                "승률 (%)": f"{res.win_rate:.1f}",
-                "평균 수익률/Trade (%)": f"{res.avg_trade_return:.2f}",
-                "프로핏팩터": pf_str,
-            })
+    col5, col6, col7, col8 = st.columns(4)
+    pf_str = "∞" if result.profit_factor == float("inf") else f"{result.profit_factor:.2f}"
+    col5.metric("총 거래 횟수", result.num_trades)
+    col6.metric("승률", f"{result.win_rate:.1f}%")
+    col7.metric("평균 수익률/Trade", f"{result.avg_trade_return:.2f}%")
+    col8.metric("프로핏팩터", pf_str)
 
-        st.dataframe(pd.DataFrame(summary_data), use_container_width=True)
+    step = max(1, len(df) // 2000)
+    fig_eq = go.Figure()
+    fig_eq.add_trace(go.Scatter(x=df["ts_event"].iloc[::step], y=result.equity_curve.iloc[::step], mode="lines", name=strategy_choice, line=dict(color="blue", width=2)))
+    fig_eq.update_layout(title=f"{strategy_choice} 자본곡선", xaxis_title="시간", yaxis_title="포트폴리오 가치 ($)", height=450, template="plotly_white")
+    apply_korean_font(fig_eq)
+    st.plotly_chart(fig_eq, use_container_width=True)
 
-        fig_eq = go.Figure()
-        colors = ["#2ca02c", "#e377c2", "#17becf", "#1f77b4", "#ff7f0e", "#9467bd", "#d62728", "gray"]
-        step = max(1, len(df) // 2000)
-        for i, (name, res) in enumerate(results.items()):
-            fig_eq.add_trace(
-                go.Scatter(
-                    x=df["ts_event"].iloc[::step],
-                    y=res.equity_curve.iloc[::step],
-                    mode="lines",
-                    name=name,
-                    line=dict(color=colors[i % len(colors)], width=1.8 if i < 3 else 1.2),
-                )
-            )
-        fig_eq.update_layout(title="자본곡선 비교", xaxis_title="시간", yaxis_title="포트폴리오 가치 ($)", height=500, template="plotly_white")
-        apply_korean_font(fig_eq)
-        st.plotly_chart(fig_eq, use_container_width=True)
+    fig_signal = go.Figure()
+    fig_signal.add_trace(go.Scatter(x=df["ts_event"].iloc[::step], y=df["close"].iloc[::step], mode="lines", name=symbol_name, line=dict(color="#1f77b4", width=1.2)))
 
-        st.subheader("각 전략별 상세 거래 내역")
-        for name, res in results.items():
-            if name == "바이앤홀드":
-                continue
-            with st.expander(f"{name} 거래 내역 ({res.num_trades}건)"):
-                if res.trades:
-                    st.dataframe(pd.DataFrame(res.trades), use_container_width=True)
-                else:
-                    st.info("거래 내역이 없습니다.")
+    buy_signals = strat_df[strat_df["position"] == 2]
+    sell_signals = strat_df[strat_df["position"] == -2]
 
+    fig_signal.add_trace(go.Scatter(x=buy_signals["ts_event"], y=buy_signals["low"] * 0.995, mode="markers", name="매수", marker=dict(color="green", size=11, symbol="triangle-up")))
+    fig_signal.add_trace(go.Scatter(x=sell_signals["ts_event"], y=sell_signals["high"] * 1.005, mode="markers", name="매도", marker=dict(color="red", size=11, symbol="triangle-down")))
+    fig_signal.update_layout(title=f"{strategy_choice} 매매 신호", xaxis_title="시간", yaxis_title="가격 ($)", height=500, template="plotly_white")
+    apply_korean_font(fig_signal)
+    st.plotly_chart(fig_signal, use_container_width=True)
+
+    st.subheader("거래 내역")
+    if result.trades:
+        trades_df = pd.DataFrame(result.trades)
+        st.dataframe(trades_df, use_container_width=True)
+
+        fig_pnl = go.Figure()
+        colors = ["green" if x > 0 else "red" for x in trades_df["pnl_pct"]]
+        fig_pnl.add_trace(go.Bar(x=trades_df.index + 1, y=trades_df["pnl_pct"], marker_color=colors, name="PnL %"))
+        fig_pnl.update_layout(title="거래당 수익률 (%)", xaxis_title="거래 번호", yaxis_title="PnL (%)", height=300, template="plotly_white")
+        apply_korean_font(fig_pnl)
+        st.plotly_chart(fig_pnl, use_container_width=True)
     else:
-        strat_fn = strategies[strategy_choice]
-        strat_df = strat_fn(df)
-        result = run_backtest(strat_df, initial_capital, commission)
-        bh_result = buy_and_hold_backtest(df, initial_capital)
-
-        col1, col2, col3, col4 = st.columns(4)
-        col1.metric("총 수익률", f"{result.total_return:.2f}%", f"바이앤홀드: {bh_result.total_return:.2f}%")
-        col2.metric("연간 수익률", f"{result.annual_return:.2f}%")
-        col3.metric("샤프 비율", f"{result.sharpe_ratio:.2f}")
-        col4.metric("최대 드로우다운", f"{result.max_drawdown:.2f}%")
-
-        col5, col6, col7, col8 = st.columns(4)
-        pf_str = "∞" if result.profit_factor == float("inf") else f"{result.profit_factor:.2f}"
-        col5.metric("총 거래 횟수", result.num_trades)
-        col6.metric("승률", f"{result.win_rate:.1f}%")
-        col7.metric("평균 수익률/Trade", f"{result.avg_trade_return:.2f}%")
-        col8.metric("프로핏팩터", pf_str)
-
-        step = max(1, len(df) // 2000)
-        fig_eq = go.Figure()
-        fig_eq.add_trace(go.Scatter(x=df["ts_event"].iloc[::step], y=result.equity_curve.iloc[::step], mode="lines", name=strategy_choice, line=dict(color="blue", width=2)))
-        fig_eq.add_trace(go.Scatter(x=df["ts_event"].iloc[::step], y=bh_result.equity_curve.iloc[::step], mode="lines", name="바이앤홀드", line=dict(color="gray", width=1.5, dash="dash")))
-        fig_eq.update_layout(title=f"{strategy_choice} vs 바이앤홀드 자본곡선", xaxis_title="시간", yaxis_title="포트폴리오 가치 ($)", height=450, template="plotly_white")
-        apply_korean_font(fig_eq)
-        st.plotly_chart(fig_eq, use_container_width=True)
-
-        fig_signal = go.Figure()
-        fig_signal.add_trace(go.Scatter(x=df["ts_event"].iloc[::step], y=df["close"].iloc[::step], mode="lines", name=symbol_name, line=dict(color="#1f77b4", width=1.2)))
-
-        buy_signals = strat_df[strat_df["position"] == 2]
-        sell_signals = strat_df[strat_df["position"] == -2]
-
-        fig_signal.add_trace(go.Scatter(x=buy_signals["ts_event"], y=buy_signals["low"] * 0.995, mode="markers", name="매수", marker=dict(color="green", size=11, symbol="triangle-up")))
-        fig_signal.add_trace(go.Scatter(x=sell_signals["ts_event"], y=sell_signals["high"] * 1.005, mode="markers", name="매도", marker=dict(color="red", size=11, symbol="triangle-down")))
-        fig_signal.update_layout(title=f"{strategy_choice} 매매 신호", xaxis_title="시간", yaxis_title="가격 ($)", height=500, template="plotly_white")
-        apply_korean_font(fig_signal)
-        st.plotly_chart(fig_signal, use_container_width=True)
-
-        st.subheader("거래 내역")
-        if result.trades:
-            trades_df = pd.DataFrame(result.trades)
-            st.dataframe(trades_df, use_container_width=True)
-
-            fig_pnl = go.Figure()
-            colors = ["green" if x > 0 else "red" for x in trades_df["pnl_pct"]]
-            fig_pnl.add_trace(go.Bar(x=trades_df.index + 1, y=trades_df["pnl_pct"], marker_color=colors, name="PnL %"))
-            fig_pnl.update_layout(title="거래당 수익률 (%)", xaxis_title="거래 번호", yaxis_title="PnL (%)", height=300, template="plotly_white")
-            apply_korean_font(fig_pnl)
-            st.plotly_chart(fig_pnl, use_container_width=True)
-        else:
-            st.info("선택한 기간 및 전략에서 거래 내역이 없습니다.")
+        st.info("선택한 기간 및 전략에서 거래 내역이 없습니다.")
 
 st.sidebar.markdown("---")
 st.sidebar.info(f"✅ 데이터: {symbol_name} 5분봉 OHLCV\n\n🚀 Streamlit 기반 시각화 & 백테스팅 대시보드")

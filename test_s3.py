@@ -2,7 +2,7 @@ import pandas as pd
 from indicators import add_all_indicators
 from strategy import soxl_s3_trend_strategy, run_backtest
 
-df = pd.read_csv('/home/jodok79/stock/soxl-itch-20221105-20261204.ohlcv-5m.csv')
+df = pd.read_csv('/home/jodok79/stock/soxl-20230103-20261204.ohlcv-5m.csv')
 df['ts_event'] = pd.to_datetime(df['ts_event'])
 df = df.sort_values('ts_event').reset_index(drop=True)
 df = add_all_indicators(df)
