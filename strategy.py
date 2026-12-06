@@ -420,7 +420,8 @@ def soxl_s5_macd_reversal_strategy(
 
     for i in range(n):
         # --- 상태 추적 ---
-        if not in_pos and macd_rat[i] > 0:
+        # MACD 비율이 양수로 돌아서면 이전 폭락 대기 상태 초기화 (포지션 유무와 관계없이)
+        if macd_rat[i] > 0:
             is_s5_low = False
             prev_macd_rat = 0.0
             s5_low_val = 0.0
@@ -446,15 +447,21 @@ def soxl_s5_macd_reversal_strategy(
                 exec_price_arr[i] = tp_price
                 in_pos = False
                 bars_in_trade = 0
+                is_s5_low = False
+                prev_macd_rat = 0.0
+                s5_low_val = 0.0
                 continue
 
             # 2우선: 수익반납 (+10%이상 수익권에서 MA50 하향 도람)
-            if c_v[i] >= protect_price and c_v[i] < ma50[i] and c_v[i-1] >= ma50[i-1]:
+            if c_v[i] >= protect_price and c_v[i] < ma50[i] and i > 0 and c_v[i-1] >= ma50[i-1]:
                 sig_arr[i] = -1
                 reason_arr[i] = "S5수익반납"
                 exec_price_arr[i] = c_v[i]
                 in_pos = False
                 bars_in_trade = 0
+                is_s5_low = False
+                prev_macd_rat = 0.0
+                s5_low_val = 0.0
                 continue
 
             # 3우선: 단기손절 (2봉 미만, 고가 < 평단가)
@@ -464,6 +471,9 @@ def soxl_s5_macd_reversal_strategy(
                 exec_price_arr[i] = c_v[i]
                 in_pos = False
                 bars_in_trade = 0
+                is_s5_low = False
+                prev_macd_rat = 0.0
+                s5_low_val = 0.0
                 continue
 
             # 4우선: 손절 (-7%)
@@ -473,6 +483,9 @@ def soxl_s5_macd_reversal_strategy(
                 exec_price_arr[i] = c_v[i]
                 in_pos = False
                 bars_in_trade = 0
+                is_s5_low = False
+                prev_macd_rat = 0.0
+                s5_low_val = 0.0
                 continue
 
             # 포지션 유지
