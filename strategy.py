@@ -518,6 +518,156 @@ def soxl_s5_macd_reversal_strategy(
     return df
 
 
+def soxl_s7_pullback_strategy(
+    df: pd.DataFrame,
+    rsi_thresh: float = 30.0,
+    tp_pct: float = 0.10,
+    min_bars_for_sl: int = 10,
+    pvhigh_count_target: int = 5,
+) -> pd.DataFrame:
+    """
+    SOXL S7 눈림목 스윙 전략
+    - 정배열 + MA480 상향 도람 + RSI 과매도 눈림목 진입
+    - TP: +10% 지정가 / 방어: MA960 하향 도람, 고점 도달, 하락반전, 하락케들
+    """
+    df = df.copy()
+    required = [
+        "Is_Aligned_All", "MA480", "MA960", "MA1920", "Slope_1920",
+        "Slope_240", "RSI", "Is_Down_Turn_Candle",
+        "PvHigh_Point", "Last_PvHigh", "Last_PvHigh_Idx", "MA240_Shift20",
+    ]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise KeyError(f"S7 전략 필요 컬럼 누락: {missing}")
+
+    n = len(df)
+    sig_arr = np.full(n, -1, dtype=np.int8)
+    reason_arr = np.full(n, "", dtype=object)
+    exec_price_arr = np.full(n, np.nan, dtype=np.float64)
+
+    aligned = df["Is_Aligned_All"].values
+    ma480 = df["MA480"].values
+    ma960 = df["MA960"].values
+    ma1920 = df["MA1920"].values
+    slope_1920 = df["Slope_1920"].values
+    slope_240 = df["Slope_240"].values
+    rsi = df["RSI"].values
+    down_turn = df["Is_Down_Turn_Candle"].values
+    pvhigh_pt = df["PvHigh_Point"].values
+    last_pvhigh = df["Last_PvHigh"].values
+    last_pvhigh_idx = df["Last_PvHigh_Idx"].values
+    ma240_shift20 = df["MA240_Shift20"].values
+    c_v = df["close"].values
+    o_v = df["open"].values
+    h_v = df["high"].values
+
+    in_pos = False
+    entry_price = 0.0
+    bars_in_trade = 0
+    pivot_high_count = 0
+    last_pvhigh_val = 0.0
+
+    for i in range(n):
+        # --- 청산 (포지션 보유 중) ---
+        if in_pos:
+            bars_in_trade += 1
+            avg_p = entry_price
+            tp_price = avg_p * (1.0 + tp_pct)
+
+            exit_price = np.nan
+            exit_reason = ""
+
+            # 지정가 익절 (+10%) - 진입 다음 봉부터 장중 즉시
+            if bars_in_trade >= 1:
+                if o_v[i] >= tp_price:
+                    exit_price = o_v[i]
+                    exit_reason = f"S7_{int(round(tp_pct * 100))}%"
+                elif h_v[i] >= tp_price:
+                    exit_price = tp_price
+                    exit_reason = f"S7_{int(round(tp_pct * 100))}%"
+
+            # 1우선: S7손절 (duration > 10 & MA960 하향 도람)
+            if not exit_reason:
+                if bars_in_trade > min_bars_for_sl and i > 0 and c_v[i] < ma960[i] and c_v[i-1] >= ma960[i-1]:
+                    exit_price = c_v[i]
+                    exit_reason = "S7손절"
+
+            # 피벗 하이 카운트 업데이트
+            if not np.isnan(pvhigh_pt[i]):
+                ph_val = pvhigh_pt[i]
+                if ph_val > ma240_shift20[i]:
+                    if ph_val > last_pvhigh_val:
+                        pivot_high_count += 1
+                    else:
+                        pivot_high_count = 0
+                else:
+                    pivot_high_count = 0
+                last_pvhigh_val = ph_val
+
+            # 2우선: 고점도달 (pivot_high_count >= 5 & slope_1920 > 0)
+            if not exit_reason:
+                if pivot_high_count >= pvhigh_count_target and slope_1920[i] > 0:
+                    exit_price = c_v[i]
+                    exit_reason = "S7고점도달"
+
+            # 3우선: 하락반전 (slope_240 < 0 & open > ma240 & close < ma240)
+            if not exit_reason:
+                if slope_240[i] < 0 and o_v[i] > ma480[i] and c_v[i] < ma480[i]:
+                    exit_price = c_v[i]
+                    exit_reason = "S7하락반전"
+
+            # 4우선: 하락케들 (is_down_turn_candle & close >= avg_p)
+            if not exit_reason:
+                if down_turn[i] and c_v[i] >= avg_p:
+                    exit_price = c_v[i]
+                    exit_reason = "S7하락케들"
+
+            if exit_reason:
+                sig_arr[i] = -1
+                reason_arr[i] = exit_reason
+                exec_price_arr[i] = exit_price
+                in_pos = False
+                entry_price = 0.0
+                bars_in_trade = 0
+                pivot_high_count = 0
+                last_pvhigh_val = 0.0
+            else:
+                sig_arr[i] = 1
+            continue
+
+        # --- 진입 (무포지션) ---
+        # MA480 상향 도람 확인
+        cross_480 = (c_v[i] > ma480[i]) and (i > 0) and (c_v[i-1] <= ma480[i-1])
+        # MA960 10봉 상승 확인
+        rising_960 = (i >= 10) and all(ma960[j] > ma960[j-1] for j in range(i-9, i+1))
+
+        if (
+            cross_480
+            and bool(aligned[i])
+            and (c_v[i] > ma960[i])
+            and rising_960
+            and (slope_1920[i] > 0)
+            and not np.isnan(rsi[i])
+            and (rsi[i] <= rsi_thresh)
+        ):
+            entry_price = c_v[i]
+            in_pos = True
+            bars_in_trade = 0
+            pivot_high_count = 0
+            last_pvhigh_val = 0.0
+            sig_arr[i] = 1
+            reason_arr[i] = "S7진입"
+            exec_price_arr[i] = c_v[i]
+        else:
+            sig_arr[i] = -1
+
+    df["signal"] = sig_arr
+    df["position"] = df["signal"].diff().fillna(0)
+    df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
+    return df
+
+
 def _calc_years(df: pd.DataFrame) -> float:
     """ts_event 기준으로 실제 경과 연수를 정확히 계산합니다."""
     if "ts_event" in df.columns and len(df) > 1:

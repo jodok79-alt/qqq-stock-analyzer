@@ -10,6 +10,7 @@ from strategy import (
     soxl_s2_rsi_strategy,
     soxl_s3_trend_strategy,
     soxl_s5_macd_reversal_strategy,
+    soxl_s7_pullback_strategy,
     run_backtest,
 )
 
@@ -65,6 +66,7 @@ with st.sidebar:
             "SOXL S2 RSI 과매도 (최적화)",
             "SOXL S3 상승 전환 (최적화)",
             "SOXL S5 MACD 급락 반등 (스윙)",
+            "SOXL S7 눈림목 스윙",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
@@ -116,6 +118,16 @@ with st.sidebar:
         s5_macd_thresh, s5_stoch_d, s5_pvlow_bars, s5_pvlow_drop = -0.02, 35.0, 50, 0.05
         s5_tp, s5_sl, s5_protect, s5_early = 0.25, 0.07, 0.10, 2
 
+    # S7 파라미터
+    if strategy_choice == "SOXL S7 눈림목 스윙":
+        with st.expander("🛠️ S7 눈림목 파라미터", expanded=False):
+            s7_rsi_thresh = st.number_input("S7 RSI 과매도 기준 (≤)", value=30.0, min_value=10.0, max_value=50.0, step=5.0)
+            s7_tp = st.number_input("S7 목표가 익절 (%)", value=10.0, min_value=3.0, max_value=30.0, step=1.0) / 100
+            s7_min_sl_bars = st.number_input("S7 최소 손절 봉수", value=10, min_value=5, max_value=50, step=5)
+            s7_pvhigh_target = st.number_input("S7 고점 도달 카운트", value=5, min_value=3, max_value=10, step=1)
+    else:
+        s7_rsi_thresh, s7_tp, s7_min_sl_bars, s7_pvhigh_target = 30.0, 0.10, 10, 5
+
 
 def load_and_prepare_data(path: str):
     """CSV를 로드하고 전체 구간에 대해 지표를 사전 계산하여 워밍업 손실을 방지합니다."""
@@ -157,7 +169,7 @@ if use_date_filter:
     else:
         df = full_df[full_df["ts_event"] >= default_start].reset_index(drop=True)
 else:
-    df = full_df[full_df["ts_event"] >= default_start].reset_index(drop=True)
+    df = full_df.copy()
 
 if df.empty:
     st.warning("선택한 날짜 범위에 데이터가 없습니다. 날짜 범위를 다시 설정해 주세요.")
@@ -296,6 +308,13 @@ with tab3:
             profit_protect_pct=s5_protect,
             early_stop_bars=s5_early,
         ),
+        "SOXL S7 눈림목 스윙": lambda d: soxl_s7_pullback_strategy(
+            d,
+            rsi_thresh=s7_rsi_thresh,
+            tp_pct=s7_tp,
+            min_bars_for_sl=s7_min_sl_bars,
+            pvhigh_count_target=s7_pvhigh_target,
+        ),
     }
 
     strat_fn = strategies[strategy_choice]
@@ -304,7 +323,16 @@ with tab3:
 
     # DEBUG: 거래 내역 출력
     if strategy_choice.startswith("SOXL S5"):
+        import hashlib, inspect, strategy as _strat_mod
+        src = inspect.getsource(_strat_mod.soxl_s5_macd_reversal_strategy)
+        src_hash = hashlib.md5(src.encode()).hexdigest()[:8]
+        st.sidebar.warning(f"⚠️ S5 코드 해시: {src_hash}")
+        st.sidebar.info(f"📊 데이터 크기: {df.shape} | 거래: {result.num_trades}건")
         with st.expander("🐛 DEBUG: S5 거래 내역"):
+            st.write(f"strategy.py 경로: {_strat_mod.__file__}")
+            st.write(f"S5 함수 코드 해시: {src_hash}")
+            st.write(f"데이터 크기: {df.shape}")
+            st.write(f"거래 횟수: {result.num_trades}")
             for t in result.trades:
                 st.write(f"{t['entry_time']} ~ {t['exit_time']} | {t['reason']} | {t['pnl_pct']:.2f}%")
 
