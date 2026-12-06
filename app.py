@@ -13,6 +13,7 @@ from strategy import (
     soxl_s5_macd_reversal_strategy,
     soxl_s19_surge_strategy,
     soxl_s23_drop_rebound_strategy,
+    soxl_s24_trend_rebound_strategy,
     run_backtest,
 )
 
@@ -89,6 +90,7 @@ with st.sidebar:
             "SOXL S5 MACD 급락 반등 (스윙)",
             "SOXL S19 MA1920 급등·수렴 (스윙)",
             "SOXL S23 저점 이탈 반등 (스윙)",
+            "SOXL S24 상승 추세 저점 갱신 반등 (스윙)",
         ],
     )
     initial_capital = st.number_input("초기 자본 ($)", value=5000, step=1000)
@@ -178,6 +180,21 @@ with st.sidebar:
         s23_rebound = get_param("S23_rebound", 0.005)
         s23_max_dur_3pct = get_param("S23_max_dur_3pct", 30)
 
+    # S24 파라미터
+    if strategy_choice == "SOXL S24 상승 추세 저점 갱신 반등 (스윙)":
+        with st.expander("🛠️ S24 상승 추세 저점 갱신 반등 파라미터", expanded=False):
+            s24_tp = st.number_input("S24 목표 익절 (%)", value=get_param("S24_tp", 25.0), key="S24_tp", min_value=5.0, max_value=50.0, step=5.0) / 100
+            s24_sl = st.number_input("S24 손절 (%)", value=get_param("S24_sl", 15.0), key="S24_sl", min_value=5.0, max_value=30.0, step=5.0) / 100
+            s24_rebound = st.number_input("S24 반등 평 확인 (%)", value=get_param("S24_rebound", 1.0), key="S24_rebound", min_value=0.1, max_value=5.0, step=0.5) / 100
+            s24_max_dur_5pct = st.number_input("S24 5% 조건부 최대 봉수", value=get_param("S24_max_dur_5pct", 50), key="S24_max_dur_5pct", min_value=10, max_value=100, step=5)
+            s24_max_dur_3pct = st.number_input("S24 3% 조건부 최대 봉수", value=get_param("S24_max_dur_3pct", 30), key="S24_max_dur_3pct", min_value=10, max_value=100, step=5)
+    else:
+        s24_tp = get_param("S24_tp", 0.25)
+        s24_sl = get_param("S24_sl", 0.15)
+        s24_rebound = get_param("S24_rebound", 0.01)
+        s24_max_dur_5pct = get_param("S24_max_dur_5pct", 50)
+        s24_max_dur_3pct = get_param("S24_max_dur_3pct", 30)
+
     # 파라미터 저장/불러오기
     st.divider()
     st.subheader("파라미터 관리")
@@ -231,6 +248,14 @@ with st.sidebar:
                     "rebound": round(s23_rebound, 4),
                     "max_dur_3pct": int(s23_max_dur_3pct),
                 }
+            elif strategy_choice == "SOXL S24 상승 추세 저점 갱신 반등 (스윙)":
+                params_to_save["S24"] = {
+                    "tp": round(s24_tp, 4),
+                    "sl": round(s24_sl, 4),
+                    "rebound": round(s24_rebound, 4),
+                    "max_dur_5pct": int(s24_max_dur_5pct),
+                    "max_dur_3pct": int(s24_max_dur_3pct),
+                }
 
             saved = load_params()
             saved.update(params_to_save)
@@ -252,7 +277,7 @@ with st.sidebar:
     with col_reset:
         if st.button("🔄 초기화", use_container_width=True):
             for key in list(st.session_state.keys()):
-                if key.startswith(("S1_", "S2_", "S3_", "S5_", "S19_", "S23_")):
+                if key.startswith(("S1_", "S2_", "S3_", "S5_", "S19_", "S23_", "S24_")):
                     del st.session_state[key]
             if os.path.exists(PARAMS_FILE):
                 os.remove(PARAMS_FILE)
@@ -452,6 +477,14 @@ with tab3:
             rebound_pct=s23_rebound,
             max_dur_for_3pct=s23_max_dur_3pct,
         ),
+        "SOXL S24 상승 추세 저점 갱신 반등 (스윙)": lambda d: soxl_s24_trend_rebound_strategy(
+            d,
+            tp_pct=s24_tp,
+            sl_pct=s24_sl,
+            rebound_pct=s24_rebound,
+            max_dur_for_5pct=s24_max_dur_5pct,
+            max_dur_for_3pct=s24_max_dur_3pct,
+        ),
     }
 
     strat_fn = strategies[strategy_choice]
@@ -608,6 +641,20 @@ with tab3:
                 "S23익절: 2봉 전 양봉 + 1봉 전 양봉 + 하락 반전 패턴",
                 "S23cross: close > MA480 상향 도람 & slope_1920 < -0.05",
                 "S23 3%익절: 30봉 이내 & high > 진입가 * 1.03 & RSI_MA > 50"
+            ]
+        },
+        "SOXL S24 상승 추세 저점 갱신 반등 (스윙)": {
+            "진입": [
+                "① 저점 이탈: close < MA1920 & low < 최근 30개 pvLow 최저 & 피벗로우 개수 > 5",
+                "② 진입 대기: 2연속 양봉 + close > low[2]*1.01 + MA1920 > MA1920[1000] + close > pvLow",
+                "③ 최종 진입: 대기 5봉 초과 + 4연속 양봉 + close > pvLow"
+            ],
+            "청산": [
+                "TP(+25.0%): 진입가 * 1.25 도람 시 장중 즉시",
+                "손절(-15.0%): close <= 진입가 * 0.85",
+                "S24 5%익절: 50봉 이내 & high > 진입가 * 1.05",
+                "S24cross: close > MA480 상향 도람 & slope_1920 < -0.05",
+                "S24 3%익절: 30봉 이내 & high > 진입가 * 1.03 & RSI_MA > 50"
             ]
         }
     }

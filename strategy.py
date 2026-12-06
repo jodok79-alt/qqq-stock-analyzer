@@ -521,164 +521,6 @@ def soxl_s5_macd_reversal_strategy(
     return df
 
 
-def soxl_s8_pivot_low_strategy(
-    df: pd.DataFrame,
-    tp_pct: float = 0.30,
-    sl_pct: float = 0.15,
-    rsi_overbought: float = 88.0,
-    min_duration_period_sl: int = 20,
-    pvhigh_count_thresh: int = 1,
-) -> pd.DataFrame:
-    """
-    SOXL S8 피벗로우 상승 스윙 전략
-    - 중장기 역배열에서 30봉 피벗 로우 상승 + 과매도 반등 진입
-    - TP: +30% 지정가 / 방어: -15% 손절, 기간손절, 피벗하이 등
-    """
-    df = df.copy()
-    required = [
-        "Is_Bearish_240", "PvLow_Point_30", "Prev_PvLow_30",
-        "MA960", "MA240", "MA1920", "Slope_1920",
-        "RSI", "RSI_Shift30", "MA1920_Shift60",
-        "PvHigh_Point_30", "Prev_PvHigh_30",
-    ]
-    missing = [c for c in required if c not in df.columns]
-    if missing:
-        raise KeyError(f"S8 전략 필요 컬럼 누락: {missing}")
-
-    n = len(df)
-    sig_arr = np.full(n, -1, dtype=np.int8)
-    reason_arr = np.full(n, "", dtype=object)
-    exec_price_arr = np.full(n, np.nan, dtype=np.float64)
-
-    bearish_240 = df["Is_Bearish_240"].values
-    pvlow_pt_30 = df["PvLow_Point_30"].values
-    prev_pvlow_30 = df["Prev_PvLow_30"].values
-    ma960 = df["MA960"].values
-    ma240 = df["MA240"].values
-    ma1920 = df["MA1920"].values
-    slope_1920 = df["Slope_1920"].values
-    rsi = df["RSI"].values
-    rsi_shift30 = df["RSI_Shift30"].values
-    ma1920_shift60 = df["MA1920_Shift60"].values
-    pvhigh_pt_30 = df["PvHigh_Point_30"].values
-    prev_pvhigh_30 = df["Prev_PvHigh_30"].values
-    c_v = df["close"].values
-    o_v = df["open"].values
-    h_v = df["high"].values
-
-    in_pos = False
-    entry_price = 0.0
-    bars_in_trade = 0
-    pivot_high_count = 0
-    prev_pvlow_val = np.nan  # 직전 피벗 로우 값 (진입 평가 후 갱신)
-
-    for i in range(n):
-        # 피벗 로우 확정 시 직전 값 갱신
-        if not np.isnan(pvlow_pt_30[i]):
-            prev_pvlow_val = pvlow_pt_30[i]
-
-        # --- 청산 (포지션 보유 중) ---
-        if in_pos:
-            bars_in_trade += 1
-            avg_p = entry_price
-            tp_price = avg_p * (1.0 + tp_pct)
-
-            exit_price = np.nan
-            exit_reason = ""
-
-            # 지정가 익절 (+30%) - 진입 다음 봉부터 장중 즉시
-            if bars_in_trade >= 1:
-                if o_v[i] >= tp_price:
-                    exit_price = o_v[i]
-                    exit_reason = f"S8_{int(round(tp_pct * 100))}%"
-                elif h_v[i] >= tp_price:
-                    exit_price = tp_price
-                    exit_reason = f"S8_{int(round(tp_pct * 100))}%"
-
-            # 1우선: S8익절 (slope_1920 > 0 & high > ma1920 * 1.3)
-            if not exit_reason:
-                if slope_1920[i] > 0 and h_v[i] > ma1920[i] * 1.3:
-                    exit_price = c_v[i]
-                    exit_reason = "S8익절"
-
-            # 2우선: rsi익절 (close > avg_p & rsi > 88)
-            if not exit_reason:
-                if c_v[i] > avg_p and rsi[i] > rsi_overbought:
-                    exit_price = c_v[i]
-                    exit_reason = "S8rsi익절"
-
-            # 3우선: 960익절 (high > ma960 * 0.995)
-            if not exit_reason:
-                if h_v[i] > ma960[i] * 0.995:
-                    exit_price = c_v[i]
-                    exit_reason = "S8960익절"
-
-            # 4우선: 손절 (-15%)
-            if not exit_reason:
-                sl_price = avg_p * (1.0 - sl_pct)
-                if c_v[i] < sl_price:
-                    exit_price = c_v[i]
-                    exit_reason = f"S8손절({int(round(-sl_pct * 100))}%)"
-
-            # 피벗 하이 카운트 업데이트
-            if not np.isnan(pvhigh_pt_30[i]):
-                ph_val = pvhigh_pt_30[i]
-                if ph_val < prev_pvhigh_30[i]:
-                    pivot_high_count += 1
-                else:
-                    pivot_high_count = 0
-
-            # 5우선: 피벗하이 (피벗하이 카운트 > 1)
-            if not exit_reason:
-                if not np.isnan(pvhigh_pt_30[i]) and pvhigh_pt_30[i] < prev_pvhigh_30[i] and pivot_high_count > pvhigh_count_thresh:
-                    exit_price = c_v[i]
-                    exit_reason = "S8피벗하이"
-
-            # 6우선: 기간손절 (duration > 20 & close < ma240)
-            if not exit_reason:
-                if bars_in_trade > min_duration_period_sl and c_v[i] < ma240[i]:
-                    exit_price = c_v[i]
-                    exit_reason = "S8기간손절"
-
-            if exit_reason:
-                sig_arr[i] = -1
-                reason_arr[i] = exit_reason
-                exec_price_arr[i] = exit_price
-                in_pos = False
-                entry_price = 0.0
-                bars_in_trade = 0
-                pivot_high_count = 0
-            else:
-                sig_arr[i] = 1
-            continue
-
-        # --- 진입 (무포지션) ---
-        has_pvlow = not np.isnan(pvlow_pt_30[i])
-        cond_bearish = bool(bearish_240[i])
-        cond_pvlow_rise = has_pvlow and not np.isnan(prev_pvlow_val) and (pvlow_pt_30[i] > prev_pvlow_val)
-        cond_deep = has_pvlow and not np.isnan(ma1920_shift60[i]) and not np.isnan(prev_pvlow_val) and (prev_pvlow_val < ma1920_shift60[i] * 0.7)
-        cond_price = has_pvlow and not np.isnan(prev_pvlow_val) and (c_v[i] < ma960[i]) and (c_v[i] > prev_pvlow_val * 1.05)
-        cond_rsi = not np.isnan(rsi_shift30[i]) and (rsi_shift30[i] < 30)
-
-        if has_pvlow and cond_bearish and cond_pvlow_rise and cond_deep and cond_price and cond_rsi:
-            entry_price = c_v[i]
-            in_pos = True
-            bars_in_trade = 0
-            pivot_high_count = 0
-            sig_arr[i] = 1
-            reason_arr[i] = "S8진입"
-            exec_price_arr[i] = c_v[i]
-            # 진입 평가 후 prev_pvLow_30 갱신
-            prev_pvlow_val = pvlow_pt_30[i]
-        else:
-            sig_arr[i] = -1
-
-    df["signal"] = sig_arr
-    df["position"] = df["signal"].diff().fillna(0)
-    df["exit_reason"] = reason_arr
-    df["exec_price"] = exec_price_arr
-    return df
-
 
 def soxl_s19_surge_strategy(
     df: pd.DataFrame,
@@ -1034,3 +876,174 @@ def run_backtest(
     result.max_drawdown = ((result.equity_curve - cummax) / cummax).min() * 100.0
 
     return result
+
+
+def soxl_s24_trend_rebound_strategy(
+    df: pd.DataFrame,
+    tp_pct: float = 0.25,
+    sl_pct: float = 0.15,
+    rebound_pct: float = 0.01,
+    max_dur_for_5pct: int = 50,
+    max_dur_for_3pct: int = 30,
+) -> pd.DataFrame:
+    """
+    SOXL S24 상승 추세 저점 갱신 반등 전략
+    - 3단계 상태: is_drop_on → is_long_wait → 진입
+    - 청산: TP +25% / SL -15% / 5%익절 / cross / 3%익절
+    """
+    df = df.copy()
+    req_cols = [
+        "Lowest_PvLow_30", "Is_Two_Bulls", "Is_Four_Bulls", "CO_Close_MA480",
+        "Slope_1920", "RSI_MA", "MA1920", "MA1920_Shift1000",
+    ]
+    if any(c not in df.columns for c in req_cols):
+        from indicators import add_soxl_strategy_indicators
+        df = add_soxl_strategy_indicators(df, copy=False)
+
+    o_v = df["open"].values
+    h_v = df["high"].values
+    l_v = df["low"].values
+    c_v = df["close"].values
+    ma1920_v = df["MA1920"].values
+    ma1920_s1000_v = df["MA1920_Shift1000"].values
+    slp1920_v = df["Slope_1920"].values
+    rsi_ma_v = df["RSI_MA"].values
+    co480_v = df["CO_Close_MA480"].values.astype(bool)
+    two_b_v = df["Is_Two_Bulls"].values.astype(bool)
+    four_b_v = df["Is_Four_Bulls"].values.astype(bool)
+    lp30_v = df["Lowest_PvLow_30"].values
+    pv_low_pt_v = df["PvLow_Point"].values
+
+    n = len(df)
+    sig_arr = np.full(n, -1, dtype=int)
+    reason_arr = np.full(n, "", dtype=object)
+    exec_price_arr = np.full(n, np.nan, dtype=float)
+
+    # 상태 관리
+    is_drop_on = False
+    is_long_wait = False
+    drop_low_val = 0.0
+    drop_cout = 0
+    lowest_pvLow_count = 0
+
+    in_pos = False
+    avg_p = 0.0
+    entry_idx = -1
+
+    for i in range(n):
+        c = c_v[i]
+        o = o_v[i]
+        h = h_v[i]
+        l = l_v[i]
+
+        # 피벗로우 카운트
+        if not np.isnan(pv_low_pt_v[i]):
+            lowest_pvLow_count += 1
+
+        lp30 = lp30_v[i]
+
+        # ─── 저점 이탈 활성화 ───
+        if (not np.isnan(ma1920_v[i]) and not np.isnan(lp30)
+                and c < ma1920_v[i] and l < lp30
+                and lowest_pvLow_count > 5 and lp30 < 999.0):
+            is_drop_on = True
+            drop_low_val = float(l)
+            lowest_pvLow_count = 0
+            is_long_wait = False
+            drop_cout = 0
+
+        # ─── 저점 이탈 해제 ───
+        if not np.isnan(ma1920_v[i]) and c > ma1920_v[i]:
+            is_drop_on = False
+            is_long_wait = False
+            drop_cout = 0
+
+        # ─── 진입 대기 활성화 ───
+        if is_drop_on and not is_long_wait and i >= 2:
+            trend_up = (not np.isnan(ma1920_v[i]) and not np.isnan(ma1920_s1000_v[i])
+                        and ma1920_v[i] > ma1920_s1000_v[i])
+            if (two_b_v[i]
+                    and c > l_v[i - 2] * (1.0 + rebound_pct)
+                    and trend_up
+                    and c > lp30):
+                is_long_wait = True
+                drop_cout = 0
+
+        # ─── 대기 초기화: 직전 이탈 저점 재이탈 ───
+        if is_long_wait and l < drop_low_val:
+            is_long_wait = False
+            drop_cout = 0
+
+        if is_long_wait:
+            drop_cout += 1
+
+        # ─── 청산 ───
+        if in_pos and i > entry_idx:
+            dur = i - entry_idx
+            exit_price = np.nan
+            exit_reason = ""
+
+            # 1) 목표 지정가 익절 +25% - 장중 즉시
+            if dur >= 1:
+                lp = avg_p * (1.0 + tp_pct)
+                if o >= lp:
+                    exit_price = o
+                    exit_reason = f"TP(+{tp_pct * 100:.1f}%)"
+                elif h >= lp:
+                    exit_price = lp
+                    exit_reason = f"TP(+{tp_pct * 100:.1f}%)"
+
+            # 2) 손절 -15% - 봉 마감
+            if not exit_reason and c <= avg_p * (1.0 - sl_pct):
+                exit_price = c
+                exit_reason = f"S24손절(-{sl_pct * 100:.1f}%)"
+
+            # 3) S24 5%익절 - 봉 마감
+            if not exit_reason and dur < max_dur_for_5pct and h > avg_p * 1.05:
+                exit_price = c
+                exit_reason = "S24 5%익절"
+
+            # 4) S24cross - 봉 마감
+            if not exit_reason and co480_v[i] and not np.isnan(slp1920_v[i]) and slp1920_v[i] < -0.05:
+                exit_price = c
+                exit_reason = "S24cross"
+
+            # 5) S24 3%익절 - 봉 마감
+            if not exit_reason and dur < max_dur_for_3pct:
+                if h > avg_p * 1.03 and not np.isnan(rsi_ma_v[i]) and rsi_ma_v[i] > 50.0:
+                    exit_price = c
+                    exit_reason = "S24 3%익절"
+
+            if exit_reason:
+                sig_arr[i] = -1
+                reason_arr[i] = exit_reason
+                exec_price_arr[i] = exit_price
+                in_pos = False
+                avg_p = 0.0
+                entry_idx = -1
+            else:
+                sig_arr[i] = 1
+            continue
+
+        # ─── 최종 진입 ───
+        if (is_long_wait
+                and drop_cout > 5
+                and four_b_v[i]
+                and c > lp30):
+            in_pos = True
+            avg_p = c
+            entry_idx = i
+            sig_arr[i] = 1
+            reason_arr[i] = "S24진입"
+            exec_price_arr[i] = c
+            is_drop_on = False
+            is_long_wait = False
+            drop_cout = 0
+        else:
+            sig_arr[i] = -1
+
+    df["signal"] = sig_arr
+    df["position"] = df["signal"].diff().fillna(0)
+    df["exit_reason"] = reason_arr
+    df["exec_price"] = exec_price_arr
+    return df

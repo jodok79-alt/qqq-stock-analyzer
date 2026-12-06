@@ -205,6 +205,11 @@ def add_soxl_strategy_indicators(df: pd.DataFrame, copy: bool = True) -> pd.Data
     # S23: RSI_MA (RSI 14봉 이동평균)
     df["RSI_MA"] = df["RSI"].rolling(window=14, min_periods=14).mean()
 
+    # S24: 2연속/구연속 양봉, MA1920 1000봉 전
+    df["Is_Two_Bulls"] = (c > o) & (c.shift(1) > o.shift(1))
+    df["Is_Four_Bulls"] = (c > o) & (c.shift(1) > o.shift(1)) & (c.shift(2) > o.shift(2)) & (c.shift(3) > o.shift(3))
+    df["MA1920_Shift1000"] = df["MA1920"].shift(1000)
+
     return df
 
 
