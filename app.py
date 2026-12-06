@@ -49,7 +49,7 @@ st.markdown("5분봉 OHLCV 데이터 기반 시각화 및 백테스팅 분석 (S
 with st.sidebar:
     st.header("⚡ 분석 설정")
 
-    default_path = "/home/jodok79/stock/soxl-20230103-20261204.ohlcv-5m.csv"
+    default_path = "/home/jodok79/stock/soxl-20221105-20261204.ohlcv-5m.csv"
     csv_path = st.text_input("CSV 파일 경로", value=default_path)
 
     st.subheader("필터")
